@@ -80,6 +80,11 @@ void Application::Load3dgs(const std::string& path)
     Object& splat_object = scene_->CreateObject(root, "Splat");
     auto& splat = splat_object.AddComponent<SplatComponent>(*graphics_context_, path);
     renderer_->RegisterComponent(splat);
+
+    if (splat.HasBounds())
+    {
+        camera_.FocusOn(splat.GetCenter(), splat.GetBoundingRadius());
+    }
 }
 
 void Application::LoadPointCloud(const std::string& path)
@@ -88,6 +93,11 @@ void Application::LoadPointCloud(const std::string& path)
     if (renderer_)
     {
         renderer_->WaitIdle();
+    }
+
+    if (ui_manager_)
+    {
+        ui_manager_->SetPointSizePtr(nullptr);
     }
 
     Object& root = scene_->GetRoot();
@@ -100,6 +110,11 @@ void Application::LoadPointCloud(const std::string& path)
     if (ui_manager_)
     {
         ui_manager_->SetPointSizePtr(point_cloud.GetPointSizePtr());
+    }
+
+    if (point_cloud.HasBounds())
+    {
+        camera_.FocusOn(point_cloud.GetCenter(), point_cloud.GetBoundingRadius());
     }
 }
 

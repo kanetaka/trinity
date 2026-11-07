@@ -1,15 +1,23 @@
 #include "geometry/camera.h"
+#include <algorithm>
+#include <cmath>
 
 using namespace tri;
 
 Camera::Camera(glm::dvec3 position, glm::dvec3 up, float yaw, float pitch)
-    : front_(glm::dvec3(0.0, 1.0, 0.0)), movement_speed_(2.5),
-    mouse_sensitivity_(0.1), zoom_(45.0)
+    : front_(glm::dvec3(0.0, 1.0, 0.0)), target_(0.0, 0.0, 0.0), distance_(5.0),
+      movement_speed_(2.5), mouse_sensitivity_(0.1), zoom_(45.0)
 {
     position_ = position;
     world_up_ = up;
     yaw_ = yaw;
     pitch_ = pitch;
+
+    double len = glm::length(position_ - target_);
+    if (len > 0.001)
+    {
+        distance_ = len;
+    }
     UpdateCameraVectors();
 }
 
@@ -31,18 +39,22 @@ glm::mat4 Camera::GetProjectionMatrix(float aspect) const
 void Camera::ProcessKeyboard(const Uint8* state, float delta_time)
 {
     double velocity = movement_speed_ * (double)delta_time;
+    glm::dvec3 move(0.0);
     if (state[SDL_SCANCODE_W])
-        position_ += front_ * velocity;
+        move += front_ * velocity;
     if (state[SDL_SCANCODE_S])
-        position_ -= front_ * velocity;
+        move -= front_ * velocity;
     if (state[SDL_SCANCODE_A])
-        position_ -= right_ * velocity;
+        move -= right_ * velocity;
     if (state[SDL_SCANCODE_D])
-        position_ += right_ * velocity;
+        move += right_ * velocity;
     if (state[SDL_SCANCODE_Q])
-        position_ -= up_ * velocity;
+        move -= up_ * velocity;
     if (state[SDL_SCANCODE_E])
-        position_ += up_ * velocity;
+        move += up_ * velocity;
+
+    position_ += move;
+    target_ += move;
 }
 
 void Camera::ProcessMouseMovement(float xoffset, float yoffset, bool constrain_pitch)
@@ -66,18 +78,78 @@ void Camera::ProcessMouseMovement(float xoffset, float yoffset, bool constrain_p
 
 void Camera::ProcessMouseScroll(float yoffset)
 {
-    zoom_ -= (double)yoffset;
-    if (zoom_ < 1.0f)
-        zoom_ = 1.0f;
-    if (zoom_ > 45.0f)
-        zoom_ = 45.0f;
+    // Dolly in/out along target direction
+    double factor = std::pow(0.9, static_cast<double>(yoffset));
+    distance_ *= factor;
+    distance_ = std::max(distance_, 0.001);
+    position_ = target_ - front_ * distance_;
 }
 
 void Camera::ProcessMousePanning(float xoffset, float yoffset)
 {
-    double velocity = mouse_sensitivity_ * 0.1;
-    position_ -= right_ * (static_cast<double>(xoffset) * velocity);
-    position_ += up_ * (static_cast<double>(yoffset) * velocity);
+    double factor = mouse_sensitivity_ * 0.005 * distance_;
+    glm::dvec3 pan = (-right_ * static_cast<double>(xoffset) + up_ * static_cast<double>(yoffset)) * factor;
+    target_ += pan;
+    position_ += pan;
+}
+
+void Camera::SetTarget(const glm::dvec3& target)
+{
+    target_ = target;
+    position_ = target_ - front_ * distance_;
+}
+
+void Camera::SetDistance(double distance)
+{
+    distance_ = std::max(distance, 0.001);
+    position_ = target_ - front_ * distance_;
+}
+
+void Camera::SetPosition(const glm::dvec3& position)
+{
+    position_ = position;
+    glm::dvec3 diff = target_ - position_;
+    double len = glm::length(diff);
+    if (len > 0.0001)
+    {
+        distance_ = len;
+        front_ = diff / len;
+        pitch_ = static_cast<float>(glm::degrees(std::asin(front_.z)));
+        yaw_ = static_cast<float>(glm::degrees(std::atan2(front_.x, front_.y)));
+        right_ = glm::normalize(glm::cross(front_, world_up_));
+        up_ = glm::normalize(glm::cross(right_, front_));
+    }
+}
+
+void Camera::SetYaw(float yaw)
+{
+    yaw_ = yaw;
+    UpdateCameraVectors();
+}
+
+void Camera::SetPitch(float pitch)
+{
+    pitch_ = pitch;
+    UpdateCameraVectors();
+}
+
+void Camera::FocusOn(const glm::dvec3& center, double radius, float fov_deg)
+{
+    target_ = center;
+    if (radius <= 0.0001)
+    {
+        radius = 1.0;
+    }
+
+    double half_fov = glm::radians(fov_deg * 0.5);
+    // Camera distance ensuring point cloud bounding sphere fits in FOV with margin
+    distance_ = (radius / std::sin(half_fov)) * 1.25;
+
+    // Pleasant viewing perspective: angled slightly from top-down
+    yaw_ = 30.0f;
+    pitch_ = -20.0f;
+
+    UpdateCameraVectors();
 }
 
 void Camera::UpdateCameraVectors()
@@ -92,4 +164,8 @@ void Camera::UpdateCameraVectors()
     // look up or down
     right_ = glm::normalize(glm::cross(front_, world_up_));
     up_ = glm::normalize(glm::cross(right_, front_));
+
+    // Orbit around target
+    position_ = target_ - front_ * distance_;
 }
+

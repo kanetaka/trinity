@@ -33,6 +33,11 @@ namespace tri
         const std::shared_ptr<StorageBuffer>& GetSplatBuffer() const { return splat_buffer_; }
         const std::shared_ptr<StorageBuffer>& GetIndexBuffer() const { return index_buffer_; }
 
+        // Bounding volume for framing & orbit center
+        glm::dvec3 GetCenter() const { return center_; }
+        double GetBoundingRadius() const { return bounding_radius_; }
+        bool HasBounds() const { return has_bounds_; }
+
     private:
         void LoadSplats();
         void CreateBuffers();
@@ -46,5 +51,12 @@ namespace tri
         std::shared_ptr<StorageBuffer> index_buffer_;
         VkDescriptorSet descriptor_set_ = VK_NULL_HANDLE;
         GraphicsContext& context_;
+
+        // Bounding volume
+        glm::dvec3 bounds_min_{ 0.0 };
+        glm::dvec3 bounds_max_{ 0.0 };
+        glm::dvec3 center_{ 0.0 };
+        double bounding_radius_{ 1.0 };
+        bool has_bounds_{ false };
     };
 } // namespace tri

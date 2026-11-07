@@ -58,10 +58,28 @@ void SplatComponent::Render(CommandBuffer& command_buffer, VkPipelineLayout pipe
 void SplatComponent::LoadSplats()
 {
     std::vector<FullSplat> splats;
-    if (!PlyLoader::LoadPly(ply_file_, splats))
+    if (!PlyLoader::LoadPly(ply_file_, splats) || splats.empty())
     {
         return;
     }
+
+    glm::vec3 min_pos = splats[0].position;
+    glm::vec3 max_pos = splats[0].position;
+    for (const auto& s : splats)
+    {
+        min_pos = glm::min(min_pos, s.position);
+        max_pos = glm::max(max_pos, s.position);
+    }
+
+    bounds_min_ = glm::dvec3(min_pos);
+    bounds_max_ = glm::dvec3(max_pos);
+    center_ = (bounds_min_ + bounds_max_) * 0.5;
+    bounding_radius_ = glm::length(bounds_max_ - bounds_min_) * 0.5;
+    if (bounding_radius_ <= 0.0001)
+    {
+        bounding_radius_ = 1.0;
+    }
+    has_bounds_ = true;
 
     gpu_splats_.reserve(splats.size());
     splat_indices_.reserve(splats.size());

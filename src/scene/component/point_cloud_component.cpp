@@ -96,6 +96,17 @@ void PointCloudComponent::LoadPointCloud()
         min_pos = glm::min(min_pos, v.position);
         max_pos = glm::max(max_pos, v.position);
     }
+
+    bounds_min_ = glm::dvec3(min_pos);
+    bounds_max_ = glm::dvec3(max_pos);
+    center_ = (bounds_min_ + bounds_max_) * 0.5;
+    bounding_radius_ = glm::length(bounds_max_ - bounds_min_) * 0.5;
+    if (bounding_radius_ <= 0.0001)
+    {
+        bounding_radius_ = 1.0;
+    }
+    has_bounds_ = true;
+
     float diag = glm::length(max_pos - min_pos);
     float estimated_radius = diag / (2.0f * std::sqrt(static_cast<float>(vertices.size())));
     if (estimated_radius <= 0.0f || std::isnan(estimated_radius))

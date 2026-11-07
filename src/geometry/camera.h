@@ -18,19 +18,28 @@ namespace tri
         void ProcessMouseScroll(float yoffset);
         void ProcessMousePanning(float xoffset, float yoffset);
 
+        // Orbit target & framing
+        void SetTarget(const glm::dvec3& target);
+        glm::dvec3 GetTarget() const { return target_; }
+
+        double GetDistance() const { return distance_; }
+        void SetDistance(double distance);
+
+        void FocusOn(const glm::dvec3& center, double radius, float fov_deg = 45.0f);
+
         // Accessors
         glm::dvec3 GetPosition() const { return position_; }
-        void SetPosition(const glm::dvec3& position) { position_ = position; }
+        void SetPosition(const glm::dvec3& position);
 
         glm::dvec3 GetFront() const { return front_; }
         glm::dvec3 GetUp() const { return up_; }
         glm::dvec3 GetRight() const { return right_; }
 
         float GetYaw() const { return yaw_; }
-        void SetYaw(float yaw) { yaw_ = yaw; }
+        void SetYaw(float yaw);
 
         float GetPitch() const { return pitch_; }
-        void SetPitch(float pitch) { pitch_ = pitch; }
+        void SetPitch(float pitch);
 
         double GetZoom() const { return zoom_; }
 
@@ -40,6 +49,8 @@ namespace tri
     private:
         // Camera Attributes
         glm::dvec3 position_;
+        glm::dvec3 target_{ 0.0, 0.0, 0.0 };
+        double distance_{ 5.0 };
         glm::dvec3 front_;
         glm::dvec3 up_;
         glm::dvec3 right_;
