@@ -16,7 +16,7 @@
 | `IComponent` | 全コンポーネントの基底。描画順とGPUリソースの設定を扱う |
 | `IRenderable` | 描画コマンドを記録する |
 | `IPreRenderable` | 描画前に、カメラに依存する準備（ソートなど）を行う |
-| `PointCloudComponent` | 点群の読み込み、ソート、描画 |
+| `PointCloudComponent` | 点群の読み込みまたは実行時の差し替え、ソート、描画 |
 | `SplatComponent` | 3D Gaussian Splattingの読み込み、ソート、描画 |
 
 ## モジュール
@@ -28,9 +28,14 @@
 | core | アセットパス、ログ | なし |
 | geometry | カメラ | core |
 | graphics | Vulkanのラッパー | core |
-| scene | シーングラフ、コンポーネント、ファイル入出力、COLMAPによる再構成 | core, geometry, graphics |
+| scene | シーングラフ、コンポーネント、ファイル入出力、COLMAPによる再構成、Azure Kinectからの取得 | core, geometry, graphics |
 | renderer | 描画、UI | core, geometry, graphics, scene |
 | app | アプリケーションの初期化とメインループ | 上記すべて |
+
+## Azure Kinect
+- `KinectCapture` がワーカースレッドで色付き点群を取得し、最新の1フレームだけを保持する
+- `Application` が毎フレーム新しい点群を受け取り、`PointCloudComponent` の点を差し替える
+- Azure Kinect Sensor SDKは任意の依存で、構成時に見つからなければKinect機能を除いてビルドする。CMakeオプション `TRI_ENABLE_KINECT` で無効にできる
 
 ## ディレクトリ構成
 
@@ -51,7 +56,7 @@
 | `src/graphics/surface` | サーフェス |
 | `src/scene` | scene |
 | `src/scene/component` | コンポーネント |
-| `src/scene/io` | ファイル入出力、COLMAP |
+| `src/scene/io` | ファイル入出力、COLMAP、Azure Kinect |
 | `src/renderer` | renderer |
 | `src/renderer/ui` | UI |
 | `tools` | 補助ツール |

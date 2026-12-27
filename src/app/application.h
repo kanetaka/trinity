@@ -11,12 +11,16 @@
 #include "geometry/camera.h"
 #include "renderer/ui/ui_manager.h"
 #include "scene/scene.h"
+#include "scene/io/point_cloud_types.h"
 
 namespace tri
 {
     class Renderer;
     class GraphicsContext;
     class ColmapReconstructor;
+    class KinectCapture;
+    class PointCloudComponent;
+    enum class KinectDepthMode;
 
     class Application : public IApplication
     {
@@ -34,6 +38,8 @@ namespace tri
         void LoadPointCloud(const std::string& path);
         void Load3dgs(const std::string& path);
         void StartColmapReconstruction(const std::string& input_dir, int quality_index);
+        void StartKinect(KinectDepthMode mode);
+        void StopKinect();
 
         Object& GetRootObject() { return scene_->GetRoot(); }
 
@@ -55,6 +61,9 @@ namespace tri
         void ProcessMousePanning(float xrel, float yrel);
 
     private:
+        void ClearScene();
+        void UpdateKinect();
+
         std::string ply_file_;
         tri::Camera camera_;
 
@@ -64,6 +73,13 @@ namespace tri
         std::unique_ptr<tri::GraphicsContext> graphics_context_;
         std::unique_ptr<tri::ColmapReconstructor> colmap_reconstructor_;
         bool colmap_loaded_{ false };
+
+        std::unique_ptr<tri::KinectCapture> kinect_capture_;
+        std::vector<PointCloudVertex> kinect_points_;
+        tri::PointCloudComponent* kinect_component_{ nullptr }; // Owned by the scene
+
+        float fps_elapsed_time_ = 0.0f;
+        int fps_frame_count_ = 0;
 
         float width_ = 1280.0f;
         float height_ = 720.0f;

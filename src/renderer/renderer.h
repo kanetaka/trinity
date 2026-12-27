@@ -76,6 +76,10 @@ namespace tri
 
         void RegisterComponent(IComponent& component, int render_order = 0);
 
+        // Frees the descriptor sets of all registered components.
+        // Call only after every component has been destroyed and the device is idle.
+        void ReleaseComponentResources();
+
         template<typename T>
         void SetDefaultOrder(int order)
         {

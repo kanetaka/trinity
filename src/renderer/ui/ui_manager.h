@@ -11,6 +11,8 @@ namespace tri
     class CommandBuffer;
     class GraphicsContext;
     class ColmapReconstructor;
+    class KinectCapture;
+    enum class KinectDepthMode;
 
     class UiManager
     {
@@ -51,6 +53,24 @@ namespace tri
             on_reconstruct_colmap_ = callback;
         }
 
+        void SetKinectCapture(KinectCapture* capture)
+        {
+            kinect_capture_ = capture;
+        }
+
+        void SetOnStartKinectCallback(std::function<void(KinectDepthMode)> callback)
+        {
+            on_start_kinect_ = callback;
+        }
+
+        void SetOnStopKinectCallback(std::function<void()> callback)
+        {
+            on_stop_kinect_ = callback;
+        }
+
+        // Starts streaming in the selected depth mode and shows the status window.
+        void StartKinect();
+
         void SetPointSizePtr(float* point_size_ptr)
         {
             point_size_ptr_ = point_size_ptr;
@@ -62,6 +82,8 @@ namespace tri
         void ShowMenu();
         void ShowPointCloudSettings();
         void ShowColmapDialog();
+        void ShowKinectMenu();
+        void ShowKinectWindow();
         void ShowOutputWindow();
         void OpenFileDialog(const std::function<void(const std::string&)>& callback);
         void OpenFolderDialog(const std::function<void(const std::string&)>& callback);
@@ -74,6 +96,11 @@ namespace tri
         bool show_colmap_dialog_{ false };
         std::string colmap_selected_folder_;
         int colmap_quality_index_{ 1 };
+        std::function<void(KinectDepthMode)> on_start_kinect_;
+        std::function<void()> on_stop_kinect_;
+        KinectCapture* kinect_capture_{ nullptr };
+        KinectDepthMode kinect_depth_mode_;
+        bool show_kinect_window_{ false };
         float* point_size_ptr_{ nullptr };
         bool is_initialized_{ false };
         bool show_fps_{ true };

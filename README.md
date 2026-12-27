@@ -4,6 +4,7 @@
 
 - 点群（PLY）と3D Gaussian Splatting（PLY）の表示
 - [COLMAP](https://colmap.github.io/)による、画像からの点群の再構成
+- Azure Kinectの色付き点群のリアルタイム表示
 
 ## 動作環境
 
@@ -22,6 +23,7 @@
 | [CMake](https://cmake.org/) 3.26以上 | Visual Studio 2026を使う場合は4.2以上 |
 | [Vulkan SDK](https://vulkan.lunarg.com/) | シェーダーコンパイラー `slangc` を含むバージョン（1.3.296以上） |
 | [vcpkg](https://github.com/microsoft/vcpkg) | 次の手順でインストールする |
+| [Azure Kinect Sensor SDK](https://github.com/microsoft/Azure-Kinect-Sensor-SDK) 1.4 | 任意。Azure Kinectを使う場合のみ必要 |
 
 ### 2. vcpkgを準備する
 
@@ -86,6 +88,17 @@ Releaseビルドの場合は `.\build\bin\Release\trinity.exe` です。
 | `-h`, `--help` | ヘルプを表示する |
 | `-t`, `--title <文字列>` | ウィンドウのタイトルを指定する |
 | `--reconstruct <フォルダー>` | ウィンドウを開かずにCOLMAPで再構成し、終了する（品質はLow固定） |
+| `--kinect` | 起動と同時にAzure Kinectの取得を開始する |
+
+## Azure Kinectの点群を表示する
+
+1. Azure KinectをUSBと電源に接続する
+2. メニューの `Device` > `Azure Kinect` > `Start Streaming` を選ぶ
+3. 終了するときは `Stop Streaming` を選ぶ（最後のフレームは表示されたまま残る）
+
+深度の解像度と視野角は、停止中に `Depth Mode` で変更できます。`Detailed` のモードは点数が多いため、Releaseビルドでの使用をおすすめします。
+
+SDKは構成時に自動で検出されます。SDKを後からインストールした場合は、`cmake --fresh --preset default` で構成し直してからビルドしてください。
 
 ## 画像から点群を再構成する
 
@@ -110,6 +123,8 @@ setx COLMAP_EXE "<COLMAPのフォルダー>\COLMAP.bat"
 | 構成時に依存ライブラリが見つからない | `VCPKG_ROOT` がvcpkgのフォルダーを指しているか確認し、`cmake --fresh --preset default` を実行する |
 | Visual Studioの更新後に `is not a full path to an existing compiler tool` と表示される | `cmake --fresh --preset default` で構成し直す |
 | 起動時に `failed to open shader file` と表示される | `slangc` が見つからず、シェーダーがコンパイルされていない可能性がある。Vulkan SDKを確認し、`cmake --fresh --preset default` で構成し直してからビルドする |
+| メニューに `Azure Kinect (not included in this build)` と表示される | Azure Kinect Sensor SDKをインストールし、`cmake --fresh --preset default` で構成し直してからビルドする |
+| Azure Kinectの取得を開始できない | USBと電源の接続を確認し、Azure Kinect Viewerなど、センサーを使用中の他のアプリを終了する |
 | Debugビルドの起動時に `failed to create instance` と表示される | Debugビルドは検証レイヤーを使うため、Vulkan SDKが正しくインストールされているか確認する |
 
 ## ライセンス

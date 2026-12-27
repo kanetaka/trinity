@@ -69,6 +69,24 @@ find_package(imgui CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(COLMAP CONFIG REQUIRED)
 
+# Find the Azure Kinect Sensor SDK (optional)
+option(TRI_ENABLE_KINECT "Enable Azure Kinect support if the Sensor SDK is installed" ON)
+if(TRI_ENABLE_KINECT)
+    if(WIN32)
+        file(TO_CMAKE_PATH "$ENV{ProgramFiles}" PROGRAM_FILES_DIR)
+        file(GLOB K4A_SDK_DIRS "${PROGRAM_FILES_DIR}/Azure Kinect SDK v*/sdk")
+        list(SORT K4A_SDK_DIRS COMPARE NATURAL ORDER DESCENDING)
+    endif()
+    find_path(K4A_INCLUDE_DIR k4a/k4a.hpp HINTS ${K4A_SDK_DIRS} PATH_SUFFIXES include)
+    find_library(K4A_LIBRARY k4a HINTS ${K4A_SDK_DIRS} PATH_SUFFIXES windows-desktop/amd64/release/lib)
+    if(K4A_INCLUDE_DIR AND K4A_LIBRARY)
+        set(TRI_HAS_KINECT TRUE)
+        message(STATUS "Azure Kinect support: enabled (${K4A_LIBRARY})")
+    else()
+        message(STATUS "Azure Kinect support: disabled (Sensor SDK not found)")
+    endif()
+endif()
+
 # --- Library: tri_core ---
 add_library(tri_core STATIC
     src/core/asset_path.h
@@ -134,6 +152,8 @@ add_library(tri_scene STATIC
     src/scene/io/colmap_loader.cpp
     src/scene/io/colmap_reconstructor.h
     src/scene/io/colmap_reconstructor.cpp
+    src/scene/io/kinect_capture.h
+    src/scene/io/kinect_capture.cpp
     src/scene/io/shader_loader.h
     src/scene/io/shader_loader.cpp
     src/scene/io/splat_types.h
@@ -143,6 +163,11 @@ add_library(tri_scene STATIC
 target_include_directories(tri_scene PUBLIC src)
 target_link_libraries(tri_scene PUBLIC tri_core tri_geometry tri_graphics Vulkan::Vulkan)
 target_link_libraries(tri_scene PRIVATE colmap::colmap)
+if(TRI_HAS_KINECT)
+    target_compile_definitions(tri_scene PRIVATE TRI_HAS_KINECT)
+    target_include_directories(tri_scene PRIVATE ${K4A_INCLUDE_DIR})
+    target_link_libraries(tri_scene PRIVATE ${K4A_LIBRARY})
+endif()
 
 # --- Library: tri_renderer ---
 add_library(tri_renderer STATIC
@@ -270,3 +295,13 @@ add_custom_command(TARGET trinity POST_BUILD
         "$<TARGET_FILE_DIR:trinity>"
 )
 
+# Copy the Azure Kinect runtime, including the depth engine that k4a.dll loads at runtime
+if(TRI_HAS_KINECT AND WIN32)
+    get_filename_component(K4A_LIBRARY_DIR "${K4A_LIBRARY}" DIRECTORY)
+    add_custom_command(TARGET trinity POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${K4A_LIBRARY_DIR}/../bin/k4a.dll"
+            "${K4A_LIBRARY_DIR}/../bin/depthengine_2_0.dll"
+            "$<TARGET_FILE_DIR:trinity>"
+    )
+endif()

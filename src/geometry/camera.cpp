@@ -63,7 +63,7 @@ void Camera::ProcessMouseMovement(float xoffset, float yoffset, bool constrain_p
     yoffset *= (float)mouse_sensitivity_;
 
     yaw_ += xoffset;
-    pitch_ += yoffset;
+    pitch_ -= yoffset; // Screen Y points down
 
     if (constrain_pitch)
     {

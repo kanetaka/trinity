@@ -8,6 +8,7 @@
 #include "scene/component/splat_component.h"
 #include "scene/component/point_cloud_component.h"
 #include "scene/io/colmap_reconstructor.h"
+#include "scene/io/kinect_capture.h"
 #include "graphics/graphics_context.h"
 #include "graphics/surface/sdl3_surface_provider.h"
 #include <SDL3/SDL.h>
@@ -25,6 +26,7 @@ Application::Application()
     scene_ = std::make_unique<Scene>();
     ui_manager_ = std::make_unique<UiManager>();
     colmap_reconstructor_ = std::make_unique<ColmapReconstructor>();
+    kinect_capture_ = std::make_unique<KinectCapture>();
 }
 
 void Application::StartColmapReconstruction(const std::string& input_dir, int quality_index)
@@ -56,14 +58,52 @@ void Application::StartColmapReconstruction(const std::string& input_dir, int qu
     colmap_reconstructor_->Start(input_dir, quality);
 }
 
-void Application::LoadPly(const std::string& path)
+void Application::StartKinect(KinectDepthMode mode)
 {
-    Load3dgs(path);
+    // The current scene is kept until the first frame arrives, so a failed start does not lose it.
+    if (kinect_capture_->Start(mode))
+    {
+        kinect_component_ = nullptr;
+    }
 }
 
-void Application::Load3dgs(const std::string& path)
+void Application::StopKinect()
 {
-    TRI_LOG_INFO("App", "Loading 3DGS model: " + path);
+    // The last frame stays in the scene and can still be viewed.
+    kinect_capture_->RequestStop();
+}
+
+void Application::UpdateKinect()
+{
+    if (!kinect_capture_->ConsumeFrame(kinect_points_))
+    {
+        return;
+    }
+
+    if (!kinect_component_)
+    {
+        ClearScene();
+
+        const KinectDepthModeInfo& info = KinectCapture::GetDepthModeInfo(kinect_capture_->GetDepthMode());
+        Object& kinect_object = scene_->CreateObject(scene_->GetRoot(), "Azure Kinect");
+        kinect_component_ = &kinect_object.AddComponent<PointCloudComponent>(*graphics_context_, info.max_points, info.point_size);
+        renderer_->RegisterComponent(*kinect_component_);
+        ui_manager_->SetPointSizePtr(kinect_component_->GetPointSizePtr());
+
+        // Look in the same direction as the sensor from slightly behind it
+        camera_.SetYaw(0.0f);
+        camera_.SetPitch(0.0f);
+        camera_.SetDistance(2.0);
+        camera_.SetTarget(glm::dvec3(0.0, 1.5, 0.0));
+    }
+
+    // The buffers may still be read by frames in flight
+    renderer_->WaitIdle();
+    kinect_component_->SetPoints(kinect_points_);
+}
+
+void Application::ClearScene()
+{
     if (renderer_)
     {
         renderer_->WaitIdle();
@@ -74,10 +114,27 @@ void Application::Load3dgs(const std::string& path)
         ui_manager_->SetPointSizePtr(nullptr);
     }
 
-    Object& root = scene_->GetRoot();
-    scene_->DestroyChildren(root);
+    kinect_component_ = nullptr;
+    scene_->DestroyChildren(scene_->GetRoot());
 
-    Object& splat_object = scene_->CreateObject(root, "Splat");
+    if (renderer_)
+    {
+        renderer_->ReleaseComponentResources();
+    }
+}
+
+void Application::LoadPly(const std::string& path)
+{
+    Load3dgs(path);
+}
+
+void Application::Load3dgs(const std::string& path)
+{
+    TRI_LOG_INFO("App", "Loading 3DGS model: " + path);
+    StopKinect();
+    ClearScene();
+
+    Object& splat_object = scene_->CreateObject(scene_->GetRoot(), "Splat");
     auto& splat = splat_object.AddComponent<SplatComponent>(*graphics_context_, path);
     renderer_->RegisterComponent(splat);
 
@@ -90,20 +147,10 @@ void Application::Load3dgs(const std::string& path)
 void Application::LoadPointCloud(const std::string& path)
 {
     TRI_LOG_INFO("App", "Loading point cloud: " + path);
-    if (renderer_)
-    {
-        renderer_->WaitIdle();
-    }
+    StopKinect();
+    ClearScene();
 
-    if (ui_manager_)
-    {
-        ui_manager_->SetPointSizePtr(nullptr);
-    }
-
-    Object& root = scene_->GetRoot();
-    scene_->DestroyChildren(root);
-
-    Object& pc_object = scene_->CreateObject(root, "PointCloud");
+    Object& pc_object = scene_->CreateObject(scene_->GetRoot(), "PointCloud");
     auto& point_cloud = pc_object.AddComponent<PointCloudComponent>(*graphics_context_, path);
     renderer_->RegisterComponent(point_cloud);
 
@@ -140,6 +187,7 @@ void Application::OnCleanup()
     {
         colmap_reconstructor_->Cancel();
     }
+    StopKinect();
 
     // Vulkan resources must be released before the device is destroyed.
     if (renderer_)
@@ -170,8 +218,16 @@ void Application::OnDrawFrame()
     float delta_time = diff.count();
     last_time = current_time;
 
-    float fps = (delta_time > 0.0f) ? (1.0f / delta_time) : 0.0f;
-    ui_manager_->SetFps(fps);
+    // Show the average over an interval, because the value of a single frame changes too fast to read
+    constexpr float FPS_UPDATE_INTERVAL = 0.5f;
+    fps_elapsed_time_ += delta_time;
+    ++fps_frame_count_;
+    if (fps_elapsed_time_ >= FPS_UPDATE_INTERVAL)
+    {
+        ui_manager_->SetFps(static_cast<float>(fps_frame_count_) / fps_elapsed_time_);
+        fps_elapsed_time_ = 0.0f;
+        fps_frame_count_ = 0;
+    }
 
     if (colmap_reconstructor_ && !colmap_loaded_ && colmap_reconstructor_->GetStatus() == ColmapStatus::Success)
     {
@@ -182,6 +238,8 @@ void Application::OnDrawFrame()
             LoadPointCloud(ply_path);
         }
     }
+
+    UpdateKinect();
 
     renderer_->UpdateCamera(width_ / height_);
 
@@ -232,6 +290,7 @@ void Application::OnSurfaceChanged()
 int Application::Run(const std::string& json_args)
 {
     std::string app_title = "Trinity";
+    bool start_kinect = false;
     try
     {
         auto args = nlohmann::json::parse(json_args);
@@ -239,6 +298,7 @@ int Application::Run(const std::string& json_args)
         {
             app_title = args["title"];
         }
+        start_kinect = args.value("kinect", false);
     }
     catch (const std::exception& e)
     {
@@ -287,6 +347,19 @@ int Application::Run(const std::string& json_args)
         {
             app.StartColmapReconstruction(folder, quality_index);
         });
+        app.GetUiManager().SetKinectCapture(app.kinect_capture_.get());
+        app.GetUiManager().SetOnStartKinectCallback([&app](KinectDepthMode mode)
+        {
+            app.StartKinect(mode);
+        });
+        app.GetUiManager().SetOnStopKinectCallback([&app]()
+        {
+            app.StopKinect();
+        });
+        if (start_kinect)
+        {
+            app.GetUiManager().StartKinect();
+        }
 
 
         // Dimensions are already set in OnInitialize via Renderer

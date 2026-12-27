@@ -106,10 +106,6 @@ GraphicsPipelineBuilder::SetViewport(VkExtent2D extent)
         .maxDepth = 1.0f
     };
 
-    // Y-flip using VK_KHR_Maintenance1
-    viewport_.y = float(extent.height);
-    viewport_.height = -float(extent.height);
-
     scissor_ = {.offset = {0, 0}, .extent = extent};
 
     viewport_state_ =

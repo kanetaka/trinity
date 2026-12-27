@@ -16,12 +16,15 @@ namespace tri
     class CommandBuffer;
     class GraphicsContext;
 
-    // Component that represents and renders a point cloud loaded from a PLY file.
+    // Component that represents and renders a point cloud, either loaded from a file or
+    // replaced at runtime (e.g. by a depth sensor).
     // Renders camera-facing quad billboard polygons via GPU instancing.
     class PointCloudComponent : public IComponent, public IRenderable, public IPreRenderable
     {
     public:
         PointCloudComponent(GraphicsContext& context, const std::string& ply_file);
+        // Creates an empty point cloud that can hold up to max_points points.
+        PointCloudComponent(GraphicsContext& context, size_t max_points, float point_size);
         ~PointCloudComponent() override;
 
         void PreRender(const Camera& camera, const glm::dmat4& world_transform) override;
@@ -29,6 +32,10 @@ namespace tri
         void Render(CommandBuffer& command_buffer, VkPipelineLayout pipeline_layout, uint32_t transform_index) const override;
 
         void SetupResources(VkDescriptorSet descriptor_set, VkBuffer ubo, VkBuffer transform_buffer) override;
+
+        // Replaces all points. Points beyond the capacity are dropped.
+        // The GPU must not be using this component when this is called.
+        void SetPoints(const std::vector<PointCloudVertex>& vertices);
 
         void SetPointSize(float size) { point_size_ = size; }
         float GetPointSize() const { return point_size_; }
@@ -45,7 +52,9 @@ namespace tri
 
     private:
         void LoadPointCloud();
-        void CreateBuffers();
+        void StorePoints(const std::vector<PointCloudVertex>& vertices, size_t count);
+        void CreateBuffers(size_t max_points);
+        void UploadPoints();
         void SortPoints(const glm::mat4& view, const glm::dmat4& world_transform, const glm::dvec3& camera_position);
 
         std::string ply_file_;

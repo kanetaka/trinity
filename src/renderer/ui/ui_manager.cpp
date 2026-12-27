@@ -4,6 +4,7 @@
 #include "graphics/swapchain.h"
 #include "graphics/command_buffer.h"
 #include "scene/io/colmap_reconstructor.h"
+#include "scene/io/kinect_capture.h"
 #include <algorithm>
 #include <ctime>
 
@@ -23,7 +24,10 @@
 
 namespace tri
 {
-    UiManager::UiManager() {}
+    UiManager::UiManager()
+        : kinect_depth_mode_(KinectDepthMode::NarrowBinned)
+    {
+    }
 
     UiManager::~UiManager()
     {
@@ -156,13 +160,14 @@ namespace tri
             ImGui::SetNextWindowBgAlpha(0.35f);
             if (ImGui::Begin("FPS Overlay", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove))
             {
-                ImGui::Text("%.1f FPS", fps_);
+                ImGui::Text("%6.1f FPS", fps_);
                 ImGui::End();
             }
         }
 
         ShowPointCloudSettings();
         ShowColmapDialog();
+        ShowKinectWindow();
         ShowOutputWindow();
     }
 
@@ -233,6 +238,11 @@ namespace tri
                 }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Device"))
+            {
+                ShowKinectMenu();
+                ImGui::EndMenu();
+            }
             if (ImGui::BeginMenu("View"))
             {
                 ImGui::MenuItem("Show FPS", nullptr, &show_fps_);
@@ -240,11 +250,105 @@ namespace tri
                 {
                     ImGui::MenuItem("Point Cloud Settings", nullptr, &show_point_cloud_settings_);
                 }
+                ImGui::MenuItem("Azure Kinect Status", nullptr, &show_kinect_window_);
                 ImGui::MenuItem("Output Window", nullptr, &show_output_window_);
                 ImGui::EndMenu();
             }
             ImGui::EndMainMenuBar();
         }
+    }
+
+    void UiManager::StartKinect()
+    {
+        show_kinect_window_ = true;
+        if (on_start_kinect_)
+        {
+            on_start_kinect_(kinect_depth_mode_);
+        }
+    }
+
+    void UiManager::ShowKinectMenu()
+    {
+        if (!kinect_capture_ || !KinectCapture::IsSupported())
+        {
+            ImGui::MenuItem("Azure Kinect (not included in this build)", nullptr, false, false);
+            return;
+        }
+
+        if (!ImGui::BeginMenu("Azure Kinect"))
+        {
+            return;
+        }
+
+        bool is_running = kinect_capture_->IsRunning();
+        if (ImGui::MenuItem("Start Streaming", nullptr, false, !is_running))
+        {
+            StartKinect();
+        }
+        if (ImGui::MenuItem("Stop Streaming", nullptr, false, is_running) && on_stop_kinect_)
+        {
+            on_stop_kinect_();
+        }
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Depth Mode", !is_running))
+        {
+            for (int i = 0; i < static_cast<int>(KinectDepthMode::Count); ++i)
+            {
+                KinectDepthMode mode = static_cast<KinectDepthMode>(i);
+                if (ImGui::MenuItem(KinectCapture::GetDepthModeInfo(mode).name, nullptr, mode == kinect_depth_mode_))
+                {
+                    kinect_depth_mode_ = mode;
+                }
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndMenu();
+    }
+
+    void UiManager::ShowKinectWindow()
+    {
+        if (!show_kinect_window_ || !kinect_capture_)
+        {
+            return;
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(10.0f, 130.0f), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Azure Kinect", &show_kinect_window_, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            switch (kinect_capture_->GetStatus())
+            {
+                case KinectStatus::Idle:
+                    ImGui::Text("Status: Stopped");
+                    break;
+                case KinectStatus::Starting:
+                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Status: Starting...");
+                    break;
+                case KinectStatus::Streaming:
+                    ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "Status: Streaming");
+                    ImGui::Text("Sensor: %7.1f FPS", kinect_capture_->GetFps());
+                    ImGui::Text("Points: %7zu", kinect_capture_->GetPointCount());
+                    break;
+                case KinectStatus::Stopping:
+                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Status: Stopping...");
+                    break;
+                case KinectStatus::Failed:
+                    ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "Status: %s", kinect_capture_->GetErrorMessage().c_str());
+                    break;
+            }
+
+            if (kinect_capture_->IsRunning())
+            {
+                if (ImGui::Button("Stop") && on_stop_kinect_)
+                {
+                    on_stop_kinect_();
+                }
+            }
+            else if (ImGui::Button("Start"))
+            {
+                StartKinect();
+            }
+        }
+        ImGui::End();
     }
 
     void UiManager::ShowColmapDialog()

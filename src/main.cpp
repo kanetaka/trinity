@@ -27,6 +27,9 @@ int main(int argc, char* argv[])
     std::string reconstruct_path = "";
     app.add_option("--reconstruct", reconstruct_path, "Run COLMAP reconstruction on folder and exit");
 
+    bool start_kinect = false;
+    app.add_flag("--kinect", start_kinect, "Start streaming from an Azure Kinect on launch");
+
     CLI11_PARSE(app, argc, argv);
 
     if (!reconstruct_path.empty())
@@ -47,6 +50,7 @@ int main(int argc, char* argv[])
     // Create JSON
     nlohmann::json args;
     args["title"] = title;
+    args["kinect"] = start_kinect;
     std::string json_str = args.dump();
 
 #if defined(_WIN32)

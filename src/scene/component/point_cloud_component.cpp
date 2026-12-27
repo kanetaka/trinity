@@ -36,7 +36,15 @@ PointCloudComponent::PointCloudComponent(GraphicsContext& context, const std::st
     , context_(context)
 {
     LoadPointCloud();
-    CreateBuffers();
+    CreateBuffers(gpu_points_.size());
+    UploadPoints();
+}
+
+PointCloudComponent::PointCloudComponent(GraphicsContext& context, size_t max_points, float point_size)
+    : context_(context)
+    , point_size_(point_size)
+{
+    CreateBuffers(max_points);
 }
 
 PointCloudComponent::~PointCloudComponent()
@@ -60,9 +68,9 @@ void PointCloudComponent::Render(CommandBuffer& command_buffer, VkPipelineLayout
     PointCloudPushConstants pc{ transform_index, point_size_ };
     vkCmdPushConstants(command_buffer.Get(), pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), &pc);
 
-    if (index_buffer_)
+    if (!point_indices_.empty())
     {
-        uint32_t num_points = static_cast<uint32_t>(index_buffer_->GetBufferSize() / sizeof(uint32_t));
+        uint32_t num_points = static_cast<uint32_t>(point_indices_.size());
         // Draw quad billboard polygon (6 vertices = 2 triangles) per point via GPU instancing
         vkCmdDraw(command_buffer.Get(), 6, num_points, 0, 0);
     }
@@ -115,10 +123,29 @@ void PointCloudComponent::LoadPointCloud()
     }
     point_size_ = std::clamp(estimated_radius, 0.002f, 0.1f);
 
-    gpu_points_.reserve(vertices.size());
-    point_indices_.reserve(vertices.size());
+    StorePoints(vertices, vertices.size());
+}
 
-    for (uint32_t i = 0; i < vertices.size(); ++i)
+void PointCloudComponent::SetPoints(const std::vector<PointCloudVertex>& vertices)
+{
+    if (!point_cloud_buffer_)
+    {
+        return;
+    }
+
+    size_t max_points = static_cast<size_t>(point_cloud_buffer_->GetBufferSize() / sizeof(GpuPoint));
+    StorePoints(vertices, std::min(vertices.size(), max_points));
+    UploadPoints();
+}
+
+void PointCloudComponent::StorePoints(const std::vector<PointCloudVertex>& vertices, size_t count)
+{
+    gpu_points_.clear();
+    point_indices_.clear();
+    gpu_points_.reserve(count);
+    point_indices_.reserve(count);
+
+    for (uint32_t i = 0; i < count; ++i)
     {
         const auto& v = vertices[i];
         GpuPoint gpu_point;
@@ -130,21 +157,27 @@ void PointCloudComponent::LoadPointCloud()
     }
 }
 
-void PointCloudComponent::CreateBuffers()
+void PointCloudComponent::CreateBuffers(size_t max_points)
 {
-    if (gpu_points_.empty())
+    if (max_points == 0)
     {
         return;
     }
 
-    VkDeviceSize point_size = gpu_points_.size() * sizeof(GpuPoint);
-    point_cloud_buffer_ = StorageBuffer::Create(context_, point_size, StorageBuffer::AccessMode::CpuAccessible);
-    void* data = point_cloud_buffer_->Map();
-    memcpy(data, gpu_points_.data(), point_size);
-    point_cloud_buffer_->Unmap();
+    point_cloud_buffer_ = StorageBuffer::Create(context_, max_points * sizeof(GpuPoint), StorageBuffer::AccessMode::CpuAccessible);
+    index_buffer_ = StorageBuffer::Create(context_, max_points * sizeof(uint32_t), StorageBuffer::AccessMode::CpuAccessible);
+}
 
-    VkDeviceSize index_size = gpu_points_.size() * sizeof(uint32_t);
-    index_buffer_ = StorageBuffer::Create(context_, index_size, StorageBuffer::AccessMode::CpuAccessible);
+void PointCloudComponent::UploadPoints()
+{
+    if (gpu_points_.empty() || !point_cloud_buffer_)
+    {
+        return;
+    }
+
+    void* data = point_cloud_buffer_->Map();
+    memcpy(data, gpu_points_.data(), gpu_points_.size() * sizeof(GpuPoint));
+    point_cloud_buffer_->Unmap();
 }
 
 void PointCloudComponent::SetupResources(VkDescriptorSet descriptor_set, VkBuffer ubo, VkBuffer transform_buffer)

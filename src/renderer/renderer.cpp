@@ -351,6 +351,11 @@ void Renderer::RegisterComponent(IComponent& component, int render_order)
     component.SetupResources(set, uniform_buffer_->GetVkBuffer(), transform_buffer_->GetVkBuffer());
 }
 
+void Renderer::ReleaseComponentResources()
+{
+    vkResetDescriptorPool(context_.GetVkDevice(), descriptor_pool_, 0);
+}
+
 
 struct CameraUbo
 {
