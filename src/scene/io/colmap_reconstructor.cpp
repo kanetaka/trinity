@@ -163,7 +163,6 @@ std::string ColmapReconstructor::FindSystemColmap() const
     }
 
     std::vector<std::string> candidates = {
-        "D:\\app\\colmap\\v4.1.1-cuda\\COLMAP.bat",
         "C:\\Program Files\\COLMAP\\COLMAP.bat",
         "D:\\COLMAP\\COLMAP.bat",
         "C:\\COLMAP\\COLMAP.bat"

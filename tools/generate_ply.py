@@ -1,3 +1,5 @@
+import argparse
+
 import numpy as np
 
 def generate_sample_ply(filename):
@@ -85,5 +87,9 @@ end_header
             f.write(rotations[i].tobytes())
 
 if __name__ == '__main__':
-    generate_sample_ply('d:/proj/trinity/assets/splat.ply')
-    print("Generated splat.ply")
+    parser = argparse.ArgumentParser(description="Generate a sample splat PLY file")
+    parser.add_argument("output", help="output PLY file path")
+    args = parser.parse_args()
+
+    generate_sample_ply(args.output)
+    print(f"Generated {args.output}")
