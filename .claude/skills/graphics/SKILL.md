@@ -6,8 +6,8 @@ description: trinityの2D/3Dグラフィックスに関するスキル（座標�
 # グラフィックススキル
 
 ## 仕様の参照と更新
-- 作業前に `docs/spec/graphics.md` を読み、座標系・行列の規約・カメラ・投影の仕様に従う
-- 過去の判断や未実装の要求を確認するときは、`docs/history/graphics.md` も読む
+- 作業前に `doc/spec/graphics.md` を読み、座標系・行列の規約・カメラ・投影の仕様に従う
+- 過去の判断や未実装の要求を確認するときは、`doc/history/graphics.md` も読む
 - 仕様が変わる変更をしたら、`architecture` スキルの「仕様の参照と更新」に従い、同じコミットで両方を更新する
 
 ## 実装ルール

@@ -40,8 +40,8 @@
 | `asset/shader` | シェーダー（Slang） |
 | `asset/texture` | テクスチャ |
 | `build` | ビルド成果物（コミットしない） |
-| `docs/spec` | 現在の仕様 |
-| `docs/history` | 仕様の変更履歴と経緯 |
+| `doc/spec` | 現在の仕様 |
+| `doc/history` | 仕様の変更履歴と経緯 |
 | `src/app` | app |
 | `src/core` | core |
 | `src/geometry` | geometry |

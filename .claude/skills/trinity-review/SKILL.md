@@ -5,7 +5,7 @@ description: trinityのコードレビュー観点と作法。バグ・設計・
 
 # コードレビュースキル
 
-レビュー時は `.claude/rules/project.md` のコード規約・命名規則と、`architecture` スキルのルール、`docs/spec` の仕様も合わせて確認すること。
+レビュー時は `.claude/rules/project.md` のコード規約・命名規則と、`architecture` スキルのルール、`doc/spec` の仕様も合わせて確認すること。
 
 ## 目的
 - 変更コードについて,仕様との整合性を確認する
@@ -33,8 +33,8 @@ description: trinityのコードレビュー観点と作法。バグ・設計・
 - Object/Componentの責務分離が守られているか
 - 振る舞いがIComponentを実装したコンポーネントとして実装されているか
 - 具象クラス同士の実装継承をしていないか
-- モジュール依存関係が `docs/spec/architecture.md` と整合しているか
-- 仕様が変わる変更で、`docs/spec` と `docs/history` が更新されているか
+- モジュール依存関係が `doc/spec/architecture.md` と整合しているか
+- 仕様が変わる変更で、`doc/spec` と `doc/history` が更新されているか
 - 命名が既存の用語やルールと一致しているか
 
 ### 3. 保守性
