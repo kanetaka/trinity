@@ -2,6 +2,10 @@
 
 現在の仕様は[spec/architecture.md](../spec/architecture.md)を参照。新しい順に記載する。理由が「記録なし」の項目は、コミットや当時の文書から理由を確認できなかったもの。
 
+## 2026-12-29 RGB-D動画（MKV）の動点群再生機能を追加
+- **変更**: sceneに共通型ヘッダ `rgbd_video_types.h` と再生クラス `RgbdVideoPlayer` を追加し、保存した `.mkv` ファイルからRGB・Depth・フレーム毎のカメラ内部パラメータを読み込んで `PointCloudComponent` として動点群再生できるようにした。UIには `File -> Import -> Import RGB-D Video(*.mkv)` メニューと `RGB-D Playback` ウィンドウ（再生/一時停止・シーク・コマ送り・速度・ループ）を追加し、CLIに `--mkv` オプションを追加した
+- **理由**: 録画したRGB-D動画からAzure Kinect実機なしで動点群を再生・確認できるようにするため。録画と再生でカメラ内部パラメータ型を共有し、重複定義を避けた
+
 ## 2026-12-29 Azure KinectのRGB-D動画録画機能を追加
 - **変更**: sceneに `RgbdVideoRecorder` を追加し、`KinectCapture` のストリーミング中にDepthカメラへ位置合わせ済みのRGB（H.264）・Depth（16bit可逆FFV1）・フレーム毎のカメラ内部パラメータ（レンズ歪み係数含むJSON字幕トラック）をMatroska（`.mkv`）形式で録画できるようにした。依存ライブラリにFFmpeg（`openh264` 含む）を追加し、既存のAzure Kinectステータスウィンドウに録画操作UIを追加した
 - **理由**: 8bit 3chの非可逆RGB、16bit 1chの可逆Depth、およびフレーム毎のカメラ内部パラメータを1つの汎用動画コンテナに保存するため。ライセンス互換性のためGPLのx264ではなくOpenH264を採用した

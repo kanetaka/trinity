@@ -42,6 +42,9 @@ namespace
         int64_t timestamp_us,
         const CameraIntrinsics& intrinsics)
     {
+        const char* model_name = (intrinsics.model == CameraDistortionModel::Rational6kt)
+            ? "rational_6kt"
+            : "brown_conrady";
         nlohmann::json j =
         {
             { "frame_index", frame_index },
@@ -49,7 +52,7 @@ namespace
             { "width", intrinsics.width },
             { "height", intrinsics.height },
             { "depth_unit_meters", DEPTH_UNIT_METERS },
-            { "model", "brown_conrady" },
+            { "model", model_name },
             { "fx", intrinsics.fx },
             { "fy", intrinsics.fy },
             { "cx", intrinsics.cx },

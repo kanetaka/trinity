@@ -155,8 +155,11 @@ add_library(tri_scene STATIC
     src/scene/io/colmap_reconstructor.cpp
     src/scene/io/kinect_capture.h
     src/scene/io/kinect_capture.cpp
+    src/scene/io/rgbd_video_types.h
     src/scene/io/rgbd_video_recorder.h
     src/scene/io/rgbd_video_recorder.cpp
+    src/scene/io/rgbd_video_player.h
+    src/scene/io/rgbd_video_player.cpp
     src/scene/io/shader_loader.h
     src/scene/io/shader_loader.cpp
     src/scene/io/splat_types.h

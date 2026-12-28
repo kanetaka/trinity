@@ -12,6 +12,7 @@ namespace tri
     class GraphicsContext;
     class ColmapReconstructor;
     class KinectCapture;
+    class RgbdVideoPlayer;
     enum class KinectDepthMode;
 
     class UiManager
@@ -78,6 +79,33 @@ namespace tri
             on_stop_kinect_recording_ = callback;
         }
 
+        void SetRgbdVideoPlayer(RgbdVideoPlayer* player)
+        {
+            rgbd_player_ = player;
+        }
+
+        void SetOnOpenRgbdVideoCallback(std::function<void(const std::string&)> callback)
+        {
+            on_open_rgbd_video_ = callback;
+        }
+
+        void SetOnCloseRgbdVideoCallback(std::function<void()> callback)
+        {
+            on_close_rgbd_video_ = callback;
+        }
+
+        void SetOnSeekRgbdVideoCallback(std::function<void(double)> callback)
+        {
+            on_seek_rgbd_video_ = callback;
+        }
+
+        void SetOnStepRgbdVideoCallback(std::function<void()> callback)
+        {
+            on_step_rgbd_video_ = callback;
+        }
+
+        void ShowRgbdPlayback() { show_rgbd_playback_window_ = true; }
+
         // Starts streaming in the selected depth mode and shows the status window.
         void StartKinect();
 
@@ -94,8 +122,10 @@ namespace tri
         void ShowColmapDialog();
         void ShowKinectMenu();
         void ShowKinectWindow();
+        void ShowRgbdPlaybackWindow();
         void ShowOutputWindow();
         void OpenFileDialog(const std::function<void(const std::string&)>& callback);
+        void OpenMkvFileDialog(const std::function<void(const std::string&)>& callback);
         void OpenFolderDialog(const std::function<void(const std::string&)>& callback);
         void SaveMkvFileDialog(const std::function<void(const std::string&)>& callback);
 
@@ -114,6 +144,12 @@ namespace tri
         KinectCapture* kinect_capture_{ nullptr };
         KinectDepthMode kinect_depth_mode_;
         bool show_kinect_window_{ false };
+        RgbdVideoPlayer* rgbd_player_{ nullptr };
+        std::function<void(const std::string&)> on_open_rgbd_video_;
+        std::function<void()> on_close_rgbd_video_;
+        std::function<void(double)> on_seek_rgbd_video_;
+        std::function<void()> on_step_rgbd_video_;
+        bool show_rgbd_playback_window_{ false };
         float* point_size_ptr_{ nullptr };
         bool is_initialized_{ false };
         bool show_fps_{ true };

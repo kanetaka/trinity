@@ -202,6 +202,9 @@ namespace
         CameraIntrinsics intrinsics{};
         intrinsics.width = depth_cam.resolution_width;
         intrinsics.height = depth_cam.resolution_height;
+        intrinsics.model = (depth_cam.intrinsics.type == K4A_CALIBRATION_LENS_DISTORTION_MODEL_RATIONAL_6KT)
+            ? CameraDistortionModel::Rational6kt
+            : CameraDistortionModel::BrownConrady;
         intrinsics.cx = param.cx;
         intrinsics.cy = param.cy;
         intrinsics.fx = param.fx;

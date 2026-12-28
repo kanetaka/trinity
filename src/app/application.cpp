@@ -9,6 +9,7 @@
 #include "scene/component/point_cloud_component.h"
 #include "scene/io/colmap_reconstructor.h"
 #include "scene/io/kinect_capture.h"
+#include "scene/io/rgbd_video_player.h"
 #include "graphics/graphics_context.h"
 #include "graphics/surface/sdl3_surface_provider.h"
 #include <SDL3/SDL.h>
@@ -27,6 +28,7 @@ Application::Application()
     ui_manager_ = std::make_unique<UiManager>();
     colmap_reconstructor_ = std::make_unique<ColmapReconstructor>();
     kinect_capture_ = std::make_unique<KinectCapture>();
+    rgbd_player_ = std::make_unique<RgbdVideoPlayer>();
 }
 
 void Application::StartColmapReconstruction(const std::string& input_dir, int quality_index)
@@ -60,6 +62,7 @@ void Application::StartColmapReconstruction(const std::string& input_dir, int qu
 
 void Application::StartKinect(KinectDepthMode mode)
 {
+    CloseRgbdVideo();
     // The current scene is kept until the first frame arrives, so a failed start does not lose it.
     if (kinect_capture_->Start(mode))
     {
@@ -81,6 +84,93 @@ void Application::StartKinectRecording(const std::string& output_path)
 void Application::StopKinectRecording()
 {
     kinect_capture_->StopRecording();
+}
+
+void Application::LoadRgbdVideo(const std::string& path)
+{
+    TRI_LOG_INFO("App", "Loading RGB-D video: " + path);
+    StopKinect();
+    CloseRgbdVideo();
+
+    std::string error;
+    if (!rgbd_player_->Open(path, rgbd_points_, error))
+    {
+        TRI_LOG_ERROR("App", "Failed to open RGB-D video: " + error);
+        return;
+    }
+
+    ClearScene();
+
+    const size_t max_points = rgbd_player_->GetMaxPoints();
+    const float default_point_size = (max_points <= 320 * 288) ? 0.010f : 0.005f;
+    Object& video_object = scene_->CreateObject(scene_->GetRoot(), "RGB-D Video");
+    rgbd_component_ = &video_object.AddComponent<PointCloudComponent>(*graphics_context_, max_points, default_point_size);
+    renderer_->RegisterComponent(*rgbd_component_);
+    ui_manager_->SetPointSizePtr(rgbd_component_->GetPointSizePtr());
+
+    renderer_->WaitIdle();
+    rgbd_component_->SetPoints(rgbd_points_);
+
+    // Look in the same direction as the recorded sensor from slightly behind it
+    camera_.SetYaw(0.0f);
+    camera_.SetPitch(0.0f);
+    camera_.SetDistance(2.0);
+    camera_.SetTarget(glm::dvec3(0.0, 1.5, 0.0));
+
+    rgbd_player_->SetPlaying(true);
+    ui_manager_->ShowRgbdPlayback();
+    TRI_LOG_INFO(
+        "App",
+        "RGB-D video opened: " + std::to_string(rgbd_player_->GetWidth()) + "x" +
+            std::to_string(rgbd_player_->GetHeight()));
+}
+
+void Application::CloseRgbdVideo()
+{
+    if (rgbd_player_)
+    {
+        rgbd_player_->Close();
+    }
+    rgbd_component_ = nullptr;
+}
+
+void Application::SeekRgbdVideo(double time_sec)
+{
+    if (!rgbd_player_ || !rgbd_component_)
+    {
+        return;
+    }
+    if (rgbd_player_->SeekToTime(time_sec, rgbd_points_))
+    {
+        renderer_->WaitIdle();
+        rgbd_component_->SetPoints(rgbd_points_);
+    }
+}
+
+void Application::StepRgbdVideo()
+{
+    if (!rgbd_player_ || !rgbd_component_)
+    {
+        return;
+    }
+    if (rgbd_player_->StepForward(rgbd_points_))
+    {
+        renderer_->WaitIdle();
+        rgbd_component_->SetPoints(rgbd_points_);
+    }
+}
+
+void Application::UpdateRgbdVideo(float delta_time)
+{
+    if (!rgbd_player_ || !rgbd_component_)
+    {
+        return;
+    }
+    if (rgbd_player_->Update(static_cast<double>(delta_time), rgbd_points_))
+    {
+        renderer_->WaitIdle();
+        rgbd_component_->SetPoints(rgbd_points_);
+    }
 }
 
 void Application::UpdateKinect()
@@ -125,6 +215,7 @@ void Application::ClearScene()
     }
 
     kinect_component_ = nullptr;
+    rgbd_component_ = nullptr;
     scene_->DestroyChildren(scene_->GetRoot());
 
     if (renderer_)
@@ -142,6 +233,7 @@ void Application::Load3dgs(const std::string& path)
 {
     TRI_LOG_INFO("App", "Loading 3DGS model: " + path);
     StopKinect();
+    CloseRgbdVideo();
     ClearScene();
 
     Object& splat_object = scene_->CreateObject(scene_->GetRoot(), "Splat");
@@ -158,6 +250,7 @@ void Application::LoadPointCloud(const std::string& path)
 {
     TRI_LOG_INFO("App", "Loading point cloud: " + path);
     StopKinect();
+    CloseRgbdVideo();
     ClearScene();
 
     Object& pc_object = scene_->CreateObject(scene_->GetRoot(), "PointCloud");
@@ -198,6 +291,7 @@ void Application::OnCleanup()
         colmap_reconstructor_->Cancel();
     }
     StopKinect();
+    CloseRgbdVideo();
 
     // Vulkan resources must be released before the device is destroyed.
     if (renderer_)
@@ -250,6 +344,7 @@ void Application::OnDrawFrame()
     }
 
     UpdateKinect();
+    UpdateRgbdVideo(delta_time);
 
     renderer_->UpdateCamera(width_ / height_);
 
@@ -301,6 +396,7 @@ int Application::Run(const std::string& json_args)
 {
     std::string app_title = "Trinity";
     bool start_kinect = false;
+    std::string mkv_path;
     try
     {
         auto args = nlohmann::json::parse(json_args);
@@ -309,6 +405,7 @@ int Application::Run(const std::string& json_args)
             app_title = args["title"];
         }
         start_kinect = args.value("kinect", false);
+        mkv_path = args.value("mkv", std::string());
     }
     catch (const std::exception& e)
     {
@@ -374,7 +471,28 @@ int Application::Run(const std::string& json_args)
         {
             app.StopKinectRecording();
         });
-        if (start_kinect)
+        app.GetUiManager().SetRgbdVideoPlayer(app.rgbd_player_.get());
+        app.GetUiManager().SetOnOpenRgbdVideoCallback([&app](const std::string& path)
+        {
+            app.LoadRgbdVideo(path);
+        });
+        app.GetUiManager().SetOnCloseRgbdVideoCallback([&app]()
+        {
+            app.CloseRgbdVideo();
+        });
+        app.GetUiManager().SetOnSeekRgbdVideoCallback([&app](double time_sec)
+        {
+            app.SeekRgbdVideo(time_sec);
+        });
+        app.GetUiManager().SetOnStepRgbdVideoCallback([&app]()
+        {
+            app.StepRgbdVideo();
+        });
+        if (!mkv_path.empty())
+        {
+            app.LoadRgbdVideo(mkv_path);
+        }
+        else if (start_kinect)
         {
             app.GetUiManager().StartKinect();
         }

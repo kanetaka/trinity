@@ -30,6 +30,9 @@ int main(int argc, char* argv[])
     bool start_kinect = false;
     app.add_flag("--kinect", start_kinect, "Start streaming from an Azure Kinect on launch");
 
+    std::string mkv_path = "";
+    app.add_option("--mkv", mkv_path, "Open and play an RGB-D MKV recording on launch");
+
     CLI11_PARSE(app, argc, argv);
 
     if (!reconstruct_path.empty())
@@ -51,6 +54,11 @@ int main(int argc, char* argv[])
     nlohmann::json args;
     args["title"] = title;
     args["kinect"] = start_kinect;
+    if (!mkv_path.empty())
+    {
+        auto u8_path = std::filesystem::absolute(mkv_path).u8string();
+        args["mkv"] = std::string(reinterpret_cast<const char*>(u8_path.data()), u8_path.size());
+    }
     std::string json_str = args.dump();
 
 #if defined(_WIN32)

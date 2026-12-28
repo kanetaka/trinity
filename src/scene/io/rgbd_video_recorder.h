@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include "scene/io/rgbd_video_types.h"
 
 struct AVCodecContext;
 struct AVFormatContext;
@@ -12,36 +13,6 @@ struct SwsContext;
 
 namespace tri
 {
-    // Brown-Conrady camera intrinsics matching Azure Kinect calibration parameters.
-    struct CameraIntrinsics
-    {
-        int width;
-        int height;
-        float cx;
-        float cy;
-        float fx;
-        float fy;
-        float k1;
-        float k2;
-        float k3;
-        float k4;
-        float k5;
-        float k6;
-        float codx;
-        float cody;
-        float p2;
-        float p1;
-        float metric_radius;
-    };
-
-    struct RgbdRecorderConfig
-    {
-        std::string output_path;
-        int width;
-        int height;
-        int fps;
-    };
-
     // Writes aligned RGB (8-bit 3-channel H.264), Depth (16-bit 1-channel lossless FFV1),
     // and per-frame camera intrinsics (JSON subtitle track) into a Matroska (.mkv) container.
     class RgbdVideoRecorder

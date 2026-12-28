@@ -5,6 +5,7 @@
 #include "graphics/command_buffer.h"
 #include "scene/io/colmap_reconstructor.h"
 #include "scene/io/kinect_capture.h"
+#include "scene/io/rgbd_video_player.h"
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -169,6 +170,7 @@ namespace tri
         ShowPointCloudSettings();
         ShowColmapDialog();
         ShowKinectWindow();
+        ShowRgbdPlaybackWindow();
         ShowOutputWindow();
     }
 
@@ -226,6 +228,10 @@ namespace tri
                             OpenFileDialog(on_file_open_);
                         }
                     }
+                    if (ImGui::MenuItem("Import RGB-D Video(*.mkv)"))
+                    {
+                        OpenMkvFileDialog(on_open_rgbd_video_);
+                    }
                     ImGui::EndMenu();
                 }
                 ImGui::Separator();
@@ -252,6 +258,7 @@ namespace tri
                     ImGui::MenuItem("Point Cloud Settings", nullptr, &show_point_cloud_settings_);
                 }
                 ImGui::MenuItem("Azure Kinect Status", nullptr, &show_kinect_window_);
+                ImGui::MenuItem("RGB-D Playback", nullptr, &show_rgbd_playback_window_);
                 ImGui::MenuItem("Output Window", nullptr, &show_output_window_);
                 ImGui::EndMenu();
             }
@@ -381,6 +388,91 @@ namespace tri
                 if (!rec_error.empty())
                 {
                     ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "Record Error: %s", rec_error.c_str());
+                }
+            }
+        }
+        ImGui::End();
+    }
+
+    void UiManager::ShowRgbdPlaybackWindow()
+    {
+        if (!show_rgbd_playback_window_ || !rgbd_player_)
+        {
+            return;
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(10.0f, 130.0f), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("RGB-D Playback", &show_rgbd_playback_window_, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            if (!rgbd_player_->IsOpen())
+            {
+                ImGui::TextDisabled("No RGB-D video loaded.");
+                if (ImGui::Button("Open MKV..."))
+                {
+                    OpenMkvFileDialog(on_open_rgbd_video_);
+                }
+            }
+            else
+            {
+                const std::string& path = rgbd_player_->GetFilePath();
+                const size_t sep = path.find_last_of("/\\");
+                const std::string filename = (sep == std::string::npos) ? path : path.substr(sep + 1);
+                ImGui::Text("%s", filename.c_str());
+                ImGui::TextDisabled(
+                    "%dx%d  %.1f FPS  |  Frame: %zu  |  Points: %zu",
+                    rgbd_player_->GetWidth(),
+                    rgbd_player_->GetHeight(),
+                    rgbd_player_->GetFps(),
+                    rgbd_player_->GetCurrentFrameIndex(),
+                    rgbd_player_->GetPointCount());
+
+                const double duration = rgbd_player_->GetDurationSec();
+                float current_time = static_cast<float>(rgbd_player_->GetCurrentTimeSec());
+                const float max_time = static_cast<float>((std::max)(duration, 0.001));
+                ImGui::SetNextItemWidth(280.0f);
+                if (ImGui::SliderFloat("##RgbdSeek", &current_time, 0.0f, max_time, "%.2fs"))
+                {
+                    if (on_seek_rgbd_video_)
+                    {
+                        on_seek_rgbd_video_(static_cast<double>(current_time));
+                    }
+                }
+                ImGui::SameLine();
+                ImGui::Text("/ %.2fs", static_cast<float>(duration));
+
+                const bool is_playing = rgbd_player_->IsPlaying();
+                if (ImGui::Button(is_playing ? "Pause" : "Play"))
+                {
+                    rgbd_player_->SetPlaying(!is_playing);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Step") && on_step_rgbd_video_)
+                {
+                    on_step_rgbd_video_();
+                }
+                ImGui::SameLine();
+                bool is_looping = rgbd_player_->IsLooping();
+                if (ImGui::Checkbox("Loop", &is_looping))
+                {
+                    rgbd_player_->SetLooping(is_looping);
+                }
+
+                float speed = rgbd_player_->GetPlaybackSpeed();
+                ImGui::SetNextItemWidth(160.0f);
+                if (ImGui::SliderFloat("Speed", &speed, 0.25f, 2.0f, "%.2fx"))
+                {
+                    rgbd_player_->SetPlaybackSpeed(speed);
+                }
+
+                ImGui::Separator();
+                if (ImGui::Button("Open MKV..."))
+                {
+                    OpenMkvFileDialog(on_open_rgbd_video_);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Close") && on_close_rgbd_video_)
+                {
+                    on_close_rgbd_video_();
                 }
             }
         }
@@ -667,6 +759,37 @@ namespace tri
             if (callback)
             {
                 callback(open_path);
+            }
+        }
+#else
+        // TODO: Other Platforms file dialog
+#endif
+    }
+
+    void UiManager::OpenMkvFileDialog(const std::function<void(const std::string&)>& callback)
+    {
+#if defined(_WIN32)
+        wchar_t file_path[MAX_PATH] = { 0 };
+        OPENFILENAMEW ofn = { 0 };
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = nullptr;
+        ofn.lpstrFile = file_path;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrFilter = L"Matroska Video (*.mkv)\0*.mkv\0All Files (*.*)\0*.*\0";
+        ofn.nFilterIndex = 1;
+        ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+
+        if (GetOpenFileNameW(&ofn) == TRUE)
+        {
+            int utf8_size = WideCharToMultiByte(CP_UTF8, 0, ofn.lpstrFile, -1, nullptr, 0, nullptr, nullptr);
+            if (utf8_size > 1)
+            {
+                std::string open_path(static_cast<size_t>(utf8_size - 1), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, ofn.lpstrFile, -1, open_path.data(), utf8_size, nullptr, nullptr);
+                if (callback)
+                {
+                    callback(open_path);
+                }
             }
         }
 #else

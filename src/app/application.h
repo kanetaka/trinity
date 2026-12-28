@@ -19,6 +19,7 @@ namespace tri
     class GraphicsContext;
     class ColmapReconstructor;
     class KinectCapture;
+    class RgbdVideoPlayer;
     class PointCloudComponent;
     enum class KinectDepthMode;
 
@@ -37,6 +38,10 @@ namespace tri
         void LoadPly(const std::string& path);
         void LoadPointCloud(const std::string& path);
         void Load3dgs(const std::string& path);
+        void LoadRgbdVideo(const std::string& path);
+        void CloseRgbdVideo();
+        void SeekRgbdVideo(double time_sec);
+        void StepRgbdVideo();
         void StartColmapReconstruction(const std::string& input_dir, int quality_index);
         void StartKinect(KinectDepthMode mode);
         void StopKinect();
@@ -65,6 +70,7 @@ namespace tri
     private:
         void ClearScene();
         void UpdateKinect();
+        void UpdateRgbdVideo(float delta_time);
 
         std::string ply_file_;
         tri::Camera camera_;
@@ -79,6 +85,10 @@ namespace tri
         std::unique_ptr<tri::KinectCapture> kinect_capture_;
         std::vector<PointCloudVertex> kinect_points_;
         tri::PointCloudComponent* kinect_component_{ nullptr }; // Owned by the scene
+
+        std::unique_ptr<tri::RgbdVideoPlayer> rgbd_player_;
+        std::vector<PointCloudVertex> rgbd_points_;
+        tri::PointCloudComponent* rgbd_component_{ nullptr }; // Owned by the scene
 
         float fps_elapsed_time_ = 0.0f;
         int fps_frame_count_ = 0;
