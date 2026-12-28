@@ -1,8 +1,8 @@
 #include "scene/io/rgbd_video_player.h"
+#include "scene/io/rgbd_camera_model.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <nlohmann/json.hpp>
 
 extern "C"
@@ -23,9 +23,6 @@ namespace
     constexpr double MAX_UPDATE_DELTA_SEC = 0.1;
     constexpr double SYNC_TOLERANCE_SEC = 0.005;
     constexpr int MAX_CATCHUP_FRAMES = 4;
-    constexpr int UNPROJECT_MAX_ITERATIONS = 20;
-    constexpr double UNPROJECT_TOLERANCE_SQ = 1e-16;
-    constexpr double MIN_JACOBIAN_DET = 1e-12;
 
     std::string FormatAvError(const std::string& context, int errnum)
     {
@@ -44,109 +41,97 @@ namespace
         return entry && entry->value ? std::string(entry->value) : std::string{};
     }
 
-    bool IntrinsicsEqual(const CameraIntrinsics& a, const CameraIntrinsics& b)
+    CameraDistortionModel ParseDistortionModel(const std::string& model_str)
     {
-        return a.width == b.width &&
-            a.height == b.height &&
-            a.model == b.model &&
-            a.cx == b.cx &&
-            a.cy == b.cy &&
-            a.fx == b.fx &&
-            a.fy == b.fy &&
-            a.k1 == b.k1 &&
-            a.k2 == b.k2 &&
-            a.k3 == b.k3 &&
-            a.k4 == b.k4 &&
-            a.k5 == b.k5 &&
-            a.k6 == b.k6 &&
-            a.codx == b.codx &&
-            a.cody == b.cody &&
-            a.p1 == b.p1 &&
-            a.p2 == b.p2 &&
-            a.metric_radius == b.metric_radius;
+        if (model_str == "pinhole")
+        {
+            return CameraDistortionModel::Pinhole;
+        }
+        if (model_str == "rational_6kt")
+        {
+            return CameraDistortionModel::Rational6kt;
+        }
+        return CameraDistortionModel::BrownConrady;
     }
 
-    // Inverts Azure Kinect Brown-Conrady / Rational 6KT lens distortion via 2D Newton-Raphson.
-    glm::vec2 UnprojectPixel(double u, double v, const CameraIntrinsics& intr)
+    CameraIntrinsics ParseCameraIntrinsicsJson(const nlohmann::json& j, int default_width, int default_height)
     {
-        const float nan_val = std::numeric_limits<float>::quiet_NaN();
-        if (intr.fx <= 0.0f || intr.fy <= 0.0f)
+        CameraIntrinsics intr{};
+        intr.width = j.value("width", default_width);
+        intr.height = j.value("height", default_height);
+        intr.model = ParseDistortionModel(j.value("model", std::string("brown_conrady")));
+        intr.fx = j.value("fx", 0.0f);
+        intr.fy = j.value("fy", 0.0f);
+        intr.cx = j.value("cx", 0.0f);
+        intr.cy = j.value("cy", 0.0f);
+
+        if (j.contains("distortion") && j["distortion"].is_object())
         {
-            return glm::vec2(nan_val, nan_val);
+            const auto& dist = j["distortion"];
+            intr.k1 = dist.value("k1", 0.0f);
+            intr.k2 = dist.value("k2", 0.0f);
+            intr.k3 = dist.value("k3", 0.0f);
+            intr.k4 = dist.value("k4", 0.0f);
+            intr.k5 = dist.value("k5", 0.0f);
+            intr.k6 = dist.value("k6", 0.0f);
+            intr.p1 = dist.value("p1", 0.0f);
+            intr.p2 = dist.value("p2", 0.0f);
+            intr.codx = dist.value("codx", 0.0f);
+            intr.cody = dist.value("cody", 0.0f);
+            intr.metric_radius = dist.value("metric_radius", 0.0f);
         }
 
-        const double xd_target = (u - static_cast<double>(intr.cx)) / static_cast<double>(intr.fx) - static_cast<double>(intr.codx);
-        const double yd_target = (v - static_cast<double>(intr.cy)) / static_cast<double>(intr.fy) - static_cast<double>(intr.cody);
-        const double t = (intr.model == CameraDistortionModel::Rational6kt) ? 1.0 : 2.0;
+        return intr;
+    }
 
-        double xp = xd_target;
-        double yp = yd_target;
-        const double max_r2 = (intr.metric_radius > 0.0f)
-            ? static_cast<double>(intr.metric_radius) * static_cast<double>(intr.metric_radius)
-            : std::numeric_limits<double>::infinity();
-
-        for (int iter = 0; iter < UNPROJECT_MAX_ITERATIONS; ++iter)
+    CameraExtrinsics ParseExtrinsicsJson(const nlohmann::json& j)
+    {
+        CameraExtrinsics ext = RgbdCameraModel::MakeIdentityExtrinsics();
+        if (!j.is_object())
         {
-            const double xp2 = xp * xp;
-            const double yp2 = yp * yp;
-            const double xyp = xp * yp;
-            const double rs = xp2 + yp2;
-            const double rs2 = rs * rs;
-            const double rs3 = rs2 * rs;
-
-            const double num = 1.0 + intr.k1 * rs + intr.k2 * rs2 + intr.k3 * rs3;
-            const double den = 1.0 + intr.k4 * rs + intr.k5 * rs2 + intr.k6 * rs3;
-            if (std::abs(den) < MIN_JACOBIAN_DET)
-            {
-                return glm::vec2(nan_val, nan_val);
-            }
-
-            const double d = num / den;
-            const double xp_d = xp * d + (rs + 2.0 * xp2) * intr.p2 + t * xyp * intr.p1;
-            const double yp_d = yp * d + (rs + 2.0 * yp2) * intr.p1 + t * xyp * intr.p2;
-
-            const double ex = xp_d - xd_target;
-            const double ey = yp_d - yd_target;
-            if (ex * ex + ey * ey < UNPROJECT_TOLERANCE_SQ)
-            {
-                break;
-            }
-
-            const double dnum_drs = intr.k1 + 2.0 * intr.k2 * rs + 3.0 * intr.k3 * rs2;
-            const double dden_drs = intr.k4 + 2.0 * intr.k5 * rs + 3.0 * intr.k6 * rs2;
-            const double dd_drs = (dnum_drs * den - num * dden_drs) / (den * den);
-
-            const double j00 = d + 2.0 * xp2 * dd_drs + 6.0 * xp * intr.p2 + t * yp * intr.p1;
-            const double j01 = 2.0 * xyp * dd_drs + 2.0 * yp * intr.p2 + t * xp * intr.p1;
-            const double j10 = 2.0 * xyp * dd_drs + 2.0 * xp * intr.p1 + t * yp * intr.p2;
-            const double j11 = d + 2.0 * yp2 * dd_drs + 6.0 * yp * intr.p1 + t * xp * intr.p2;
-
-            const double det = j00 * j11 - j01 * j10;
-            if (std::abs(det) < MIN_JACOBIAN_DET)
-            {
-                return glm::vec2(nan_val, nan_val);
-            }
-
-            const double step_x = (j11 * ex - j01 * ey) / det;
-            const double step_y = (-j10 * ex + j00 * ey) / det;
-            xp -= step_x;
-            yp -= step_y;
-
-            if (!std::isfinite(xp) || !std::isfinite(yp))
-            {
-                return glm::vec2(nan_val, nan_val);
-            }
+            return ext;
         }
 
-        const double final_r2 = xp * xp + yp * yp;
-        if (final_r2 > max_r2)
+        if (j.contains("rotation") && j["rotation"].is_array() && j["rotation"].size() == 9)
         {
-            return glm::vec2(nan_val, nan_val);
+            for (size_t i = 0; i < 9; ++i)
+            {
+                ext.rotation[i] = j["rotation"][i].get<float>();
+            }
         }
+        if (j.contains("translation_meters") && j["translation_meters"].is_array() && j["translation_meters"].size() == 3)
+        {
+            for (size_t i = 0; i < 3; ++i)
+            {
+                ext.translation_meters[i] = j["translation_meters"][i].get<float>();
+            }
+        }
+        return ext;
+    }
 
-        return glm::vec2(
-            static_cast<float>(xp + static_cast<double>(intr.codx)),
-            static_cast<float>(yp + static_cast<double>(intr.cody)));
+    glm::vec3 SampleRgb24Bilinear(const uint8_t* rgb24, int width, int height, double u, double v)
+    {
+        const int x0 = static_cast<int>(std::floor(u));
+        const int y0 = static_cast<int>(std::floor(v));
+        const int x1 = (std::min)(x0 + 1, width - 1);
+        const int y1 = (std::min)(y0 + 1, height - 1);
+        const float fx = static_cast<float>(u - static_cast<double>(x0));
+        const float fy = static_cast<float>(v - static_cast<double>(y0));
+
+        const uint8_t* p00 = rgb24 + (static_cast<size_t>(y0) * static_cast<size_t>(width) + static_cast<size_t>(x0)) * 3;
+        const uint8_t* p10 = rgb24 + (static_cast<size_t>(y0) * static_cast<size_t>(width) + static_cast<size_t>(x1)) * 3;
+        const uint8_t* p01 = rgb24 + (static_cast<size_t>(y1) * static_cast<size_t>(width) + static_cast<size_t>(x0)) * 3;
+        const uint8_t* p11 = rgb24 + (static_cast<size_t>(y1) * static_cast<size_t>(width) + static_cast<size_t>(x1)) * 3;
+
+        const float w00 = (1.0f - fx) * (1.0f - fy);
+        const float w10 = fx * (1.0f - fy);
+        const float w01 = (1.0f - fx) * fy;
+        const float w11 = fx * fy;
+
+        const float r = w00 * p00[0] + w10 * p10[0] + w01 * p01[0] + w11 * p11[0];
+        const float g = w00 * p00[1] + w10 * p10[1] + w01 * p01[1] + w11 * p11[1];
+        const float b = w00 * p00[2] + w10 * p10[2] + w01 * p01[2] + w11 * p11[2];
+        return glm::vec3(r, g, b) / 255.0f;
     }
 } // namespace
 
@@ -203,16 +188,17 @@ bool RgbdVideoPlayer::Open(
     }
 
     if (rgb_codec_ctx_->width <= 0 || rgb_codec_ctx_->height <= 0 ||
-        rgb_codec_ctx_->width != depth_codec_ctx_->width ||
-        rgb_codec_ctx_->height != depth_codec_ctx_->height)
+        depth_codec_ctx_->width <= 0 || depth_codec_ctx_->height <= 0)
     {
-        out_error = "RGB and Depth streams must have matching positive dimensions.";
+        out_error = "RGB and Depth streams must have positive dimensions.";
         Cleanup();
         return false;
     }
 
-    width_ = depth_codec_ctx_->width;
-    height_ = depth_codec_ctx_->height;
+    rgb_width_ = rgb_codec_ctx_->width;
+    rgb_height_ = rgb_codec_ctx_->height;
+    depth_width_ = depth_codec_ctx_->width;
+    depth_height_ = depth_codec_ctx_->height;
 
     const AVStream* depth_stream = format_ctx_->streams[depth_stream_index_];
     if (depth_stream->avg_frame_rate.num > 0 && depth_stream->avg_frame_rate.den > 0)
@@ -458,8 +444,8 @@ void RgbdVideoPlayer::DrainRgbDecoder()
                 decode_frame_->width,
                 decode_frame_->height,
                 static_cast<AVPixelFormat>(decode_frame_->format),
-                width_,
-                height_,
+                rgb_width_,
+                rgb_height_,
                 AV_PIX_FMT_RGB24,
                 SWS_BILINEAR,
                 nullptr,
@@ -480,10 +466,10 @@ void RgbdVideoPlayer::DrainRgbDecoder()
             ? decode_frame_->best_effort_timestamp
             : decode_frame_->pts;
         rgb.pts_sec = (ts != AV_NOPTS_VALUE) ? static_cast<double>(ts) * av_q2d(stream->time_base) : 0.0;
-        rgb.rgb24.resize(static_cast<size_t>(width_) * static_cast<size_t>(height_) * 3);
+        rgb.rgb24.resize(static_cast<size_t>(rgb_width_) * static_cast<size_t>(rgb_height_) * 3);
 
         uint8_t* dst_slices[1] = { rgb.rgb24.data() };
-        int dst_strides[1] = { width_ * 3 };
+        int dst_strides[1] = { rgb_width_ * 3 };
         sws_scale(
             sws_ctx_,
             decode_frame_->data,
@@ -503,8 +489,8 @@ void RgbdVideoPlayer::DrainDepthDecoder()
     while (avcodec_receive_frame(depth_codec_ctx_, decode_frame_) == 0)
     {
         if (decode_frame_->format != AV_PIX_FMT_GRAY16LE ||
-            decode_frame_->width != width_ ||
-            decode_frame_->height != height_)
+            decode_frame_->width != depth_width_ ||
+            decode_frame_->height != depth_height_)
         {
             continue;
         }
@@ -514,11 +500,11 @@ void RgbdVideoPlayer::DrainDepthDecoder()
             ? decode_frame_->best_effort_timestamp
             : decode_frame_->pts;
         depth.pts_sec = (ts != AV_NOPTS_VALUE) ? static_cast<double>(ts) * av_q2d(stream->time_base) : 0.0;
-        depth.depth16.resize(static_cast<size_t>(width_) * static_cast<size_t>(height_));
+        depth.depth16.resize(static_cast<size_t>(depth_width_) * static_cast<size_t>(depth_height_));
 
-        const size_t row_bytes = static_cast<size_t>(width_) * sizeof(uint16_t);
+        const size_t row_bytes = static_cast<size_t>(depth_width_) * sizeof(uint16_t);
         auto* dst_bytes = reinterpret_cast<uint8_t*>(depth.depth16.data());
-        for (int y = 0; y < height_; ++y)
+        for (int y = 0; y < depth_height_; ++y)
         {
             std::memcpy(
                 dst_bytes + static_cast<size_t>(y) * row_bytes,
@@ -542,7 +528,7 @@ void RgbdVideoPlayer::ParseMetadataPacket(const AVPacket* pkt)
         const std::string payload(reinterpret_cast<const char*>(pkt->data), static_cast<size_t>(pkt->size));
         const nlohmann::json j = nlohmann::json::parse(payload);
 
-        DecodedIntrinsicsFrame meta{};
+        DecodedMetadataFrame meta{};
         const AVStream* stream = format_ctx_->streams[metadata_stream_index_];
         meta.pts_sec = (pkt->pts != AV_NOPTS_VALUE) ? static_cast<double>(pkt->pts) * av_q2d(stream->time_base) : 0.0;
         meta.timestamp_us = j.value("timestamp_us", static_cast<int64_t>(0));
@@ -550,32 +536,26 @@ void RgbdVideoPlayer::ParseMetadataPacket(const AVPacket* pkt)
         meta.frame_index = j.value("frame_index", static_cast<size_t>(0));
         meta.depth_unit_meters = j.value("depth_unit_meters", DEFAULT_DEPTH_UNIT_METERS);
 
-        CameraIntrinsics& intr = meta.intrinsics;
-        intr.width = j.value("width", width_);
-        intr.height = j.value("height", height_);
-        const std::string model_str = j.value("model", std::string("brown_conrady"));
-        intr.model = (model_str == "rational_6kt")
-            ? CameraDistortionModel::Rational6kt
-            : CameraDistortionModel::BrownConrady;
-        intr.fx = j.value("fx", 0.0f);
-        intr.fy = j.value("fy", 0.0f);
-        intr.cx = j.value("cx", 0.0f);
-        intr.cy = j.value("cy", 0.0f);
+        RgbdFrameMetadata& frame_meta = meta.metadata;
+        frame_meta.depth_intrinsics = ParseCameraIntrinsicsJson(j, depth_width_, depth_height_);
 
-        if (j.contains("distortion") && j["distortion"].is_object())
+        const bool has_color_camera = j.contains("color_camera") && j["color_camera"].is_object();
+        frame_meta.aligned = j.value("aligned", !has_color_camera);
+        frame_meta.undistorted = j.value(
+            "undistorted",
+            RgbdCameraModel::HasZeroDistortion(frame_meta.depth_intrinsics));
+
+        if (!frame_meta.aligned && has_color_camera)
         {
-            const auto& dist = j["distortion"];
-            intr.k1 = dist.value("k1", 0.0f);
-            intr.k2 = dist.value("k2", 0.0f);
-            intr.k3 = dist.value("k3", 0.0f);
-            intr.k4 = dist.value("k4", 0.0f);
-            intr.k5 = dist.value("k5", 0.0f);
-            intr.k6 = dist.value("k6", 0.0f);
-            intr.p1 = dist.value("p1", 0.0f);
-            intr.p2 = dist.value("p2", 0.0f);
-            intr.codx = dist.value("codx", 0.0f);
-            intr.cody = dist.value("cody", 0.0f);
-            intr.metric_radius = dist.value("metric_radius", 0.0f);
+            frame_meta.color_intrinsics = ParseCameraIntrinsicsJson(j["color_camera"], rgb_width_, rgb_height_);
+            frame_meta.depth_to_color = j.contains("depth_to_color")
+                ? ParseExtrinsicsJson(j["depth_to_color"])
+                : RgbdCameraModel::MakeIdentityExtrinsics();
+        }
+        else
+        {
+            frame_meta.color_intrinsics = frame_meta.depth_intrinsics;
+            frame_meta.depth_to_color = RgbdCameraModel::MakeIdentityExtrinsics();
         }
 
         last_metadata_ = meta;
@@ -633,7 +613,7 @@ bool RgbdVideoPlayer::ReadNextSyncedFrame(SyncedRgbdFrame& out_frame)
         metadata_queue_.pop_front();
     }
 
-    DecodedIntrinsicsFrame meta{};
+    DecodedMetadataFrame meta{};
     if (!metadata_queue_.empty() && metadata_queue_.front().pts_sec <= depth.pts_sec + SYNC_TOLERANCE_SEC)
     {
         meta = metadata_queue_.front();
@@ -657,7 +637,7 @@ bool RgbdVideoPlayer::ReadNextSyncedFrame(SyncedRgbdFrame& out_frame)
     out_frame.depth_unit_meters = meta.depth_unit_meters;
     out_frame.frame_index = meta.has_frame_index ? meta.frame_index : next_decoded_index_;
     ++next_decoded_index_;
-    out_frame.intrinsics = meta.intrinsics;
+    out_frame.metadata = meta.metadata;
     out_frame.rgb24 = std::move(rgb.rgb24);
     out_frame.depth16 = std::move(depth.depth16);
 
@@ -670,19 +650,19 @@ bool RgbdVideoPlayer::ReadNextSyncedFrame(SyncedRgbdFrame& out_frame)
 
 void RgbdVideoPlayer::EnsureUnprojectionLut(const CameraIntrinsics& intrinsics)
 {
-    if (has_lut_ && IntrinsicsEqual(lut_intrinsics_, intrinsics))
+    if (has_lut_ && RgbdCameraModel::IntrinsicsEqual(lut_intrinsics_, intrinsics))
     {
         return;
     }
 
-    unproject_lut_.resize(static_cast<size_t>(width_) * static_cast<size_t>(height_));
-    for (int y = 0; y < height_; ++y)
+    unproject_lut_.resize(static_cast<size_t>(depth_width_) * static_cast<size_t>(depth_height_));
+    for (int y = 0; y < depth_height_; ++y)
     {
-        const size_t row_offset = static_cast<size_t>(y) * static_cast<size_t>(width_);
-        for (int x = 0; x < width_; ++x)
+        const size_t row_offset = static_cast<size_t>(y) * static_cast<size_t>(depth_width_);
+        for (int x = 0; x < depth_width_; ++x)
         {
             unproject_lut_[row_offset + static_cast<size_t>(x)] =
-                UnprojectPixel(static_cast<double>(x), static_cast<double>(y), intrinsics);
+                RgbdCameraModel::UnprojectPixel(static_cast<double>(x), static_cast<double>(y), intrinsics);
         }
     }
 
@@ -692,40 +672,102 @@ void RgbdVideoPlayer::EnsureUnprojectionLut(const CameraIntrinsics& intrinsics)
 
 void RgbdVideoPlayer::ApplyFrame(const SyncedRgbdFrame& frame, std::vector<PointCloudVertex>& out_points)
 {
-    EnsureUnprojectionLut(frame.intrinsics);
+    const RgbdFrameMetadata& meta = frame.metadata;
+    EnsureUnprojectionLut(meta.depth_intrinsics);
 
-    const size_t pixel_count = static_cast<size_t>(width_) * static_cast<size_t>(height_);
+    const size_t pixel_count = static_cast<size_t>(depth_width_) * static_cast<size_t>(depth_height_);
     const float depth_scale = static_cast<float>(frame.depth_unit_meters);
     const uint16_t* depth_ptr = frame.depth16.data();
     const uint8_t* rgb_ptr = frame.rgb24.data();
 
     out_points.clear();
     out_points.reserve(pixel_count);
-    for (size_t i = 0; i < pixel_count; ++i, rgb_ptr += 3)
+
+    if (meta.aligned && rgb_width_ == depth_width_ && rgb_height_ == depth_height_)
     {
-        const uint16_t raw_depth = depth_ptr[i];
-        if (raw_depth == 0)
+        for (size_t i = 0; i < pixel_count; ++i, rgb_ptr += 3)
         {
-            continue;
-        }
+            const uint16_t raw_depth = depth_ptr[i];
+            if (raw_depth == 0)
+            {
+                continue;
+            }
 
-        const glm::vec2 ray = unproject_lut_[i];
-        if (!std::isfinite(ray.x) || !std::isfinite(ray.y))
+            const glm::vec2 ray = unproject_lut_[i];
+            if (!std::isfinite(ray.x) || !std::isfinite(ray.y))
+            {
+                continue;
+            }
+
+            // Camera coordinates (+X right, +Y down, +Z forward) to engine coordinates (+X right, +Y forward, +Z up).
+            const float z_cam = static_cast<float>(raw_depth) * depth_scale;
+            const float x_cam = ray.x * z_cam;
+            const float y_cam = ray.y * z_cam;
+
+            PointCloudVertex point;
+            point.position = glm::vec3(x_cam, z_cam, -y_cam);
+            point.color = glm::vec3(rgb_ptr[0], rgb_ptr[1], rgb_ptr[2]) / 255.0f;
+            out_points.push_back(point);
+        }
+    }
+    else
+    {
+        // Unaligned mode: transform depth 3D point into color camera frame and project to RGB image
+        const auto& rot = meta.depth_to_color.rotation;
+        const auto& trans = meta.depth_to_color.translation_meters;
+        const CameraIntrinsics& color_intr = meta.color_intrinsics;
+        const double max_u = static_cast<double>(rgb_width_ - 1);
+        const double max_v = static_cast<double>(rgb_height_ - 1);
+
+        for (size_t i = 0; i < pixel_count; ++i)
         {
-            continue;
+            const uint16_t raw_depth = depth_ptr[i];
+            if (raw_depth == 0)
+            {
+                continue;
+            }
+
+            const glm::vec2 ray = unproject_lut_[i];
+            if (!std::isfinite(ray.x) || !std::isfinite(ray.y))
+            {
+                continue;
+            }
+
+            const double z_d = static_cast<double>(raw_depth) * frame.depth_unit_meters;
+            const double x_d = static_cast<double>(ray.x) * z_d;
+            const double y_d = static_cast<double>(ray.y) * z_d;
+
+            const double x_c = rot[0] * x_d + rot[1] * y_d + rot[2] * z_d + trans[0];
+            const double y_c = rot[3] * x_d + rot[4] * y_d + rot[5] * z_d + trans[1];
+            const double z_c = rot[6] * x_d + rot[7] * y_d + rot[8] * z_d + trans[2];
+            if (z_c <= 0.0)
+            {
+                continue;
+            }
+
+            double u_c = 0.0;
+            double v_c = 0.0;
+            if (!RgbdCameraModel::ProjectNormalized(x_c / z_c, y_c / z_c, color_intr, u_c, v_c))
+            {
+                continue;
+            }
+            if (u_c < 0.0 || u_c > max_u || v_c < 0.0 || v_c > max_v)
+            {
+                continue;
+            }
+
+            PointCloudVertex point;
+            point.position = glm::vec3(
+                static_cast<float>(x_d),
+                static_cast<float>(z_d),
+                static_cast<float>(-y_d));
+            point.color = SampleRgb24Bilinear(rgb_ptr, rgb_width_, rgb_height_, u_c, v_c);
+            out_points.push_back(point);
         }
-
-        // Camera coordinates (+X right, +Y down, +Z forward) to engine coordinates (+X right, +Y forward, +Z up).
-        const float z_cam = static_cast<float>(raw_depth) * depth_scale;
-        const float x_cam = ray.x * z_cam;
-        const float y_cam = ray.y * z_cam;
-
-        PointCloudVertex point;
-        point.position = glm::vec3(x_cam, z_cam, -y_cam);
-        point.color = glm::vec3(rgb_ptr[0], rgb_ptr[1], rgb_ptr[2]) / 255.0f;
-        out_points.push_back(point);
     }
 
+    current_aligned_ = meta.aligned;
+    current_undistorted_ = meta.undistorted;
     current_time_sec_ = frame.pts_sec;
     current_frame_index_ = frame.frame_index;
     point_count_ = out_points.size();
@@ -817,7 +859,7 @@ bool RgbdVideoPlayer::SeekToTime(double target_time_sec, std::vector<PointCloudV
         return false;
     }
 
-    const double clamped_target = std::clamp(target_time_sec, 0.0, std::max(0.0, duration_sec_));
+    const double clamped_target = std::clamp(target_time_sec, 0.0, (std::max)(0.0, duration_sec_));
     const int64_t seek_ts = static_cast<int64_t>(clamped_target * static_cast<double>(AV_TIME_BASE));
     if (av_seek_frame(format_ctx_, -1, seek_ts, AVSEEK_FLAG_BACKWARD) < 0)
     {
@@ -903,8 +945,12 @@ void RgbdVideoPlayer::Cleanup()
     depth_stream_index_ = -1;
     metadata_stream_index_ = -1;
     file_path_.clear();
-    width_ = 0;
-    height_ = 0;
+    rgb_width_ = 0;
+    rgb_height_ = 0;
+    depth_width_ = 0;
+    depth_height_ = 0;
+    current_aligned_ = true;
+    current_undistorted_ = false;
     fps_ = 30.0f;
     duration_sec_ = 0.0;
     current_time_sec_ = 0.0;

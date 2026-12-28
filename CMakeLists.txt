@@ -156,6 +156,8 @@ add_library(tri_scene STATIC
     src/scene/io/kinect_capture.h
     src/scene/io/kinect_capture.cpp
     src/scene/io/rgbd_video_types.h
+    src/scene/io/rgbd_camera_model.h
+    src/scene/io/rgbd_camera_model.cpp
     src/scene/io/rgbd_video_recorder.h
     src/scene/io/rgbd_video_recorder.cpp
     src/scene/io/rgbd_video_player.h

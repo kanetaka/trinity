@@ -37,43 +37,69 @@ namespace
         return std::clamp<int64_t>(target, 2000000, 20000000);
     }
 
-    std::string SerializeIntrinsicsJson(
-        size_t frame_index,
-        int64_t timestamp_us,
-        const CameraIntrinsics& intrinsics)
+    const char* DistortionModelToString(CameraDistortionModel model)
     {
-        const char* model_name = (intrinsics.model == CameraDistortionModel::Rational6kt)
-            ? "rational_6kt"
-            : "brown_conrady";
-        nlohmann::json j =
+        switch (model)
         {
-            { "frame_index", frame_index },
-            { "timestamp_us", timestamp_us },
-            { "width", intrinsics.width },
-            { "height", intrinsics.height },
-            { "depth_unit_meters", DEPTH_UNIT_METERS },
-            { "model", model_name },
-            { "fx", intrinsics.fx },
-            { "fy", intrinsics.fy },
-            { "cx", intrinsics.cx },
-            { "cy", intrinsics.cy },
+            case CameraDistortionModel::Pinhole: return "pinhole";
+            case CameraDistortionModel::Rational6kt: return "rational_6kt";
+            case CameraDistortionModel::BrownConrady:
+            default: return "brown_conrady";
+        }
+    }
+
+    nlohmann::json SerializeCameraIntrinsics(const CameraIntrinsics& intr)
+    {
+        return nlohmann::json
+        {
+            { "width", intr.width },
+            { "height", intr.height },
+            { "model", DistortionModelToString(intr.model) },
+            { "fx", intr.fx },
+            { "fy", intr.fy },
+            { "cx", intr.cx },
+            { "cy", intr.cy },
             {
                 "distortion",
                 {
-                    { "k1", intrinsics.k1 },
-                    { "k2", intrinsics.k2 },
-                    { "k3", intrinsics.k3 },
-                    { "k4", intrinsics.k4 },
-                    { "k5", intrinsics.k5 },
-                    { "k6", intrinsics.k6 },
-                    { "p1", intrinsics.p1 },
-                    { "p2", intrinsics.p2 },
-                    { "codx", intrinsics.codx },
-                    { "cody", intrinsics.cody },
-                    { "metric_radius", intrinsics.metric_radius }
+                    { "k1", intr.k1 },
+                    { "k2", intr.k2 },
+                    { "k3", intr.k3 },
+                    { "k4", intr.k4 },
+                    { "k5", intr.k5 },
+                    { "k6", intr.k6 },
+                    { "p1", intr.p1 },
+                    { "p2", intr.p2 },
+                    { "codx", intr.codx },
+                    { "cody", intr.cody },
+                    { "metric_radius", intr.metric_radius }
                 }
             }
         };
+    }
+
+    std::string SerializeFrameMetadataJson(
+        size_t frame_index,
+        int64_t timestamp_us,
+        const RgbdFrameMetadata& metadata)
+    {
+        nlohmann::json j = SerializeCameraIntrinsics(metadata.depth_intrinsics);
+        j["frame_index"] = frame_index;
+        j["timestamp_us"] = timestamp_us;
+        j["depth_unit_meters"] = DEPTH_UNIT_METERS;
+        j["aligned"] = metadata.aligned;
+        j["undistorted"] = metadata.undistorted;
+
+        if (!metadata.aligned)
+        {
+            j["color_camera"] = SerializeCameraIntrinsics(metadata.color_intrinsics);
+            j["depth_to_color"] =
+            {
+                { "rotation", metadata.depth_to_color.rotation },
+                { "translation_meters", metadata.depth_to_color.translation_meters }
+            };
+        }
+
         return j.dump();
     }
 } // namespace
@@ -105,9 +131,16 @@ bool RgbdVideoRecorder::Open(const RgbdRecorderConfig& config, std::string& out_
         return false;
     }
 
-    if (config.width <= 0 || config.height <= 0 || (config.width % 2) != 0 || (config.height % 2) != 0)
+    if (config.rgb_width <= 0 || config.rgb_height <= 0 ||
+        (config.rgb_width % 2) != 0 || (config.rgb_height % 2) != 0)
     {
-        out_error = "Frame dimensions must be positive even integers for H.264 encoding.";
+        out_error = "RGB frame dimensions must be positive even integers for H.264 encoding.";
+        return false;
+    }
+
+    if (config.depth_width <= 0 || config.depth_height <= 0)
+    {
+        out_error = "Depth frame dimensions must be positive integers.";
         return false;
     }
 
@@ -117,8 +150,10 @@ bool RgbdVideoRecorder::Open(const RgbdRecorderConfig& config, std::string& out_
         return false;
     }
 
-    width_ = config.width;
-    height_ = config.height;
+    rgb_width_ = config.rgb_width;
+    rgb_height_ = config.rgb_height;
+    depth_width_ = config.depth_width;
+    depth_height_ = config.depth_height;
     fps_ = config.fps;
 
     int ret = avformat_alloc_output_context2(&format_ctx_, nullptr, "matroska", config.output_path.c_str());
@@ -202,14 +237,14 @@ bool RgbdVideoRecorder::InitializeRgbStream(const RgbdRecorderConfig& config, st
 
     rgb_codec_ctx_->codec_id = rgb_codec->id;
     rgb_codec_ctx_->codec_type = AVMEDIA_TYPE_VIDEO;
-    rgb_codec_ctx_->width = config.width;
-    rgb_codec_ctx_->height = config.height;
+    rgb_codec_ctx_->width = config.rgb_width;
+    rgb_codec_ctx_->height = config.rgb_height;
     rgb_codec_ctx_->pix_fmt = AV_PIX_FMT_YUV420P;
     rgb_codec_ctx_->time_base = MICROSECOND_TIME_BASE;
     rgb_codec_ctx_->framerate = AVRational{ config.fps, 1 };
     rgb_codec_ctx_->gop_size = config.fps;
     rgb_codec_ctx_->max_b_frames = 0;
-    rgb_codec_ctx_->bit_rate = ComputeRgbBitrate(config.width, config.height, config.fps);
+    rgb_codec_ctx_->bit_rate = ComputeRgbBitrate(config.rgb_width, config.rgb_height, config.fps);
     rgb_codec_ctx_->color_range = AVCOL_RANGE_MPEG;
 
     if (format_ctx_->oformat->flags & AVFMT_GLOBALHEADER)
@@ -242,8 +277,8 @@ bool RgbdVideoRecorder::InitializeRgbStream(const RgbdRecorderConfig& config, st
         return false;
     }
     rgb_frame_->format = rgb_codec_ctx_->pix_fmt;
-    rgb_frame_->width = config.width;
-    rgb_frame_->height = config.height;
+    rgb_frame_->width = config.rgb_width;
+    rgb_frame_->height = config.rgb_height;
     ret = av_frame_get_buffer(rgb_frame_, 0);
     if (ret < 0)
     {
@@ -252,11 +287,11 @@ bool RgbdVideoRecorder::InitializeRgbStream(const RgbdRecorderConfig& config, st
     }
 
     sws_ctx_ = sws_getContext(
-        config.width,
-        config.height,
+        config.rgb_width,
+        config.rgb_height,
         AV_PIX_FMT_BGRA,
-        config.width,
-        config.height,
+        config.rgb_width,
+        config.rgb_height,
         AV_PIX_FMT_YUV420P,
         SWS_BILINEAR,
         nullptr,
@@ -296,8 +331,8 @@ bool RgbdVideoRecorder::InitializeDepthStream(const RgbdRecorderConfig& config, 
 
     depth_codec_ctx_->codec_id = AV_CODEC_ID_FFV1;
     depth_codec_ctx_->codec_type = AVMEDIA_TYPE_VIDEO;
-    depth_codec_ctx_->width = config.width;
-    depth_codec_ctx_->height = config.height;
+    depth_codec_ctx_->width = config.depth_width;
+    depth_codec_ctx_->height = config.depth_height;
     depth_codec_ctx_->pix_fmt = AV_PIX_FMT_GRAY16LE;
     depth_codec_ctx_->time_base = MICROSECOND_TIME_BASE;
     depth_codec_ctx_->framerate = AVRational{ config.fps, 1 };
@@ -340,8 +375,8 @@ bool RgbdVideoRecorder::InitializeDepthStream(const RgbdRecorderConfig& config, 
         return false;
     }
     depth_frame_->format = AV_PIX_FMT_GRAY16LE;
-    depth_frame_->width = config.width;
-    depth_frame_->height = config.height;
+    depth_frame_->width = config.depth_width;
+    depth_frame_->height = config.depth_height;
     ret = av_frame_get_buffer(depth_frame_, 0);
     if (ret < 0)
     {
@@ -374,7 +409,7 @@ bool RgbdVideoRecorder::WriteFrame(
     const uint16_t* depth_data,
     int depth_stride_bytes,
     int64_t timestamp_us,
-    const CameraIntrinsics& intrinsics,
+    const RgbdFrameMetadata& metadata,
     std::string& out_error)
 {
     if (!is_open_)
@@ -411,7 +446,7 @@ bool RgbdVideoRecorder::WriteFrame(
 
     const uint8_t* src_slices[1] = { bgra_data };
     const int src_strides[1] = { bgra_stride };
-    sws_scale(sws_ctx_, src_slices, src_strides, 0, height_, rgb_frame_->data, rgb_frame_->linesize);
+    sws_scale(sws_ctx_, src_slices, src_strides, 0, rgb_height_, rgb_frame_->data, rgb_frame_->linesize);
     rgb_frame_->pts = pts_us;
 
     if (!EncodeAndWriteFrame(rgb_codec_ctx_, rgb_stream_, rgb_frame_, out_error))
@@ -426,9 +461,9 @@ bool RgbdVideoRecorder::WriteFrame(
         return false;
     }
 
-    const size_t row_bytes = static_cast<size_t>(width_) * sizeof(uint16_t);
+    const size_t row_bytes = static_cast<size_t>(depth_width_) * sizeof(uint16_t);
     const auto* depth_bytes = reinterpret_cast<const uint8_t*>(depth_data);
-    for (int y = 0; y < height_; ++y)
+    for (int y = 0; y < depth_height_; ++y)
     {
         std::memcpy(
             depth_frame_->data[0] + static_cast<size_t>(y) * depth_frame_->linesize[0],
@@ -442,7 +477,7 @@ bool RgbdVideoRecorder::WriteFrame(
         return false;
     }
 
-    if (!WriteMetadataPacket(pts_us, timestamp_us, intrinsics, out_error))
+    if (!WriteMetadataPacket(pts_us, timestamp_us, metadata, out_error))
     {
         return false;
     }
@@ -493,10 +528,10 @@ bool RgbdVideoRecorder::EncodeAndWriteFrame(
 bool RgbdVideoRecorder::WriteMetadataPacket(
     int64_t pts_us,
     int64_t device_timestamp_us,
-    const CameraIntrinsics& intrinsics,
+    const RgbdFrameMetadata& metadata,
     std::string& out_error)
 {
-    const std::string payload = SerializeIntrinsicsJson(frame_count_, device_timestamp_us, intrinsics);
+    const std::string payload = SerializeFrameMetadataJson(frame_count_, device_timestamp_us, metadata);
 
     AVPacket* meta_packet = av_packet_alloc();
     if (!meta_packet)
@@ -518,8 +553,8 @@ bool RgbdVideoRecorder::WriteMetadataPacket(
     meta_packet->stream_index = metadata_stream_->index;
     meta_packet->pts = av_rescale_q(pts_us, MICROSECOND_TIME_BASE, metadata_stream_->time_base);
     meta_packet->dts = meta_packet->pts;
-    meta_packet->duration = std::max<int64_t>(
-        1,
+    meta_packet->duration = (std::max)(
+        static_cast<int64_t>(1),
         av_rescale_q(duration_us, MICROSECOND_TIME_BASE, metadata_stream_->time_base));
 
     ret = av_interleaved_write_frame(format_ctx_, meta_packet);

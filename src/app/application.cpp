@@ -67,18 +67,29 @@ void Application::StartKinect(KinectDepthMode mode)
     if (kinect_capture_->Start(mode))
     {
         kinect_component_ = nullptr;
+        kinect_idle_time_ = 0.0f;
+        kinect_has_points_ = false;
     }
 }
 
 void Application::StopKinect()
 {
-    // The last frame stays in the scene and can still be viewed.
     kinect_capture_->RequestStop();
+    if (ui_manager_ && ui_manager_->ShouldClearStreamWhenNoData() && kinect_component_ && kinect_has_points_)
+    {
+        kinect_points_.clear();
+        if (renderer_)
+        {
+            renderer_->WaitIdle();
+        }
+        kinect_component_->SetPoints(kinect_points_);
+        kinect_has_points_ = false;
+    }
 }
 
-void Application::StartKinectRecording(const std::string& output_path)
+void Application::StartKinectRecording(const std::string& output_path, const KinectRecordingOptions& options)
 {
-    kinect_capture_->StartRecording(output_path);
+    kinect_capture_->StartRecording(output_path, options);
 }
 
 void Application::StopKinectRecording()
@@ -121,8 +132,10 @@ void Application::LoadRgbdVideo(const std::string& path)
     ui_manager_->ShowRgbdPlayback();
     TRI_LOG_INFO(
         "App",
-        "RGB-D video opened: " + std::to_string(rgbd_player_->GetWidth()) + "x" +
-            std::to_string(rgbd_player_->GetHeight()));
+        "RGB-D video opened: RGB " + std::to_string(rgbd_player_->GetRgbWidth()) + "x" +
+            std::to_string(rgbd_player_->GetRgbHeight()) + ", Depth " +
+            std::to_string(rgbd_player_->GetDepthWidth()) + "x" +
+            std::to_string(rgbd_player_->GetDepthHeight()));
 }
 
 void Application::CloseRgbdVideo()
@@ -130,6 +143,15 @@ void Application::CloseRgbdVideo()
     if (rgbd_player_)
     {
         rgbd_player_->Close();
+    }
+    if (ui_manager_ && ui_manager_->ShouldClearStreamWhenNoData() && rgbd_component_)
+    {
+        rgbd_points_.clear();
+        if (renderer_)
+        {
+            renderer_->WaitIdle();
+        }
+        rgbd_component_->SetPoints(rgbd_points_);
     }
     rgbd_component_ = nullptr;
 }
@@ -173,12 +195,26 @@ void Application::UpdateRgbdVideo(float delta_time)
     }
 }
 
-void Application::UpdateKinect()
+void Application::UpdateKinect(float delta_time)
 {
     if (!kinect_capture_->ConsumeFrame(kinect_points_))
     {
+        if (kinect_component_ && kinect_has_points_ && ui_manager_ && ui_manager_->ShouldClearStreamWhenNoData())
+        {
+            constexpr float STREAM_NO_DATA_TIMEOUT_SEC = 1.0f;
+            kinect_idle_time_ += delta_time;
+            if (!kinect_capture_->IsRunning() || kinect_idle_time_ >= STREAM_NO_DATA_TIMEOUT_SEC)
+            {
+                kinect_points_.clear();
+                renderer_->WaitIdle();
+                kinect_component_->SetPoints(kinect_points_);
+                kinect_has_points_ = false;
+            }
+        }
         return;
     }
+
+    kinect_idle_time_ = 0.0f;
 
     if (!kinect_component_)
     {
@@ -200,6 +236,7 @@ void Application::UpdateKinect()
     // The buffers may still be read by frames in flight
     renderer_->WaitIdle();
     kinect_component_->SetPoints(kinect_points_);
+    kinect_has_points_ = !kinect_points_.empty();
 }
 
 void Application::ClearScene()
@@ -215,6 +252,8 @@ void Application::ClearScene()
     }
 
     kinect_component_ = nullptr;
+    kinect_idle_time_ = 0.0f;
+    kinect_has_points_ = false;
     rgbd_component_ = nullptr;
     scene_->DestroyChildren(scene_->GetRoot());
 
@@ -343,7 +382,7 @@ void Application::OnDrawFrame()
         }
     }
 
-    UpdateKinect();
+    UpdateKinect(delta_time);
     UpdateRgbdVideo(delta_time);
 
     renderer_->UpdateCamera(width_ / height_);
@@ -463,9 +502,9 @@ int Application::Run(const std::string& json_args)
         {
             app.StopKinect();
         });
-        app.GetUiManager().SetOnStartKinectRecordingCallback([&app](const std::string& path)
+        app.GetUiManager().SetOnStartKinectRecordingCallback([&app](const std::string& path, const KinectRecordingOptions& options)
         {
-            app.StartKinectRecording(path);
+            app.StartKinectRecording(path, options);
         });
         app.GetUiManager().SetOnStopKinectRecordingCallback([&app]()
         {

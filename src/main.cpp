@@ -21,7 +21,7 @@ int main(int argc, char* argv[])
 {
     CLI::App app{"Trinity Rendering Engine"};
 
-    std::string title = "Trinity Sample";
+    std::string title = "Trinity";
     app.add_option("-t,--title", title, "Application title");
 
     std::string reconstruct_path = "";

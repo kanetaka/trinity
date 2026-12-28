@@ -1,4 +1,5 @@
 #include "scene/io/kinect_capture.h"
+#include "scene/io/rgbd_camera_model.h"
 #include "scene/io/rgbd_video_recorder.h"
 #include "core/logger.h"
 #include <array>
@@ -98,7 +99,7 @@ bool KinectCapture::ConsumeFrame(std::vector<PointCloudVertex>& out_points)
     return true;
 }
 
-bool KinectCapture::StartRecording(const std::string& output_path)
+bool KinectCapture::StartRecording(const std::string& output_path, const KinectRecordingOptions& options)
 {
     if (!is_running_ || status_ != KinectStatus::Streaming || output_path.empty())
     {
@@ -112,6 +113,7 @@ bool KinectCapture::StartRecording(const std::string& output_path)
     }
 
     recording_path_ = output_path;
+    recording_options_ = options;
     recording_error_.clear();
     recording_start_requested_ = true;
     recording_stop_requested_ = false;
@@ -147,6 +149,12 @@ std::string KinectCapture::GetRecordingError() const
 {
     std::lock_guard<std::mutex> lock(recording_mutex_);
     return recording_error_;
+}
+
+KinectRecordingOptions KinectCapture::GetRecordingOptions() const
+{
+    std::lock_guard<std::mutex> lock(recording_mutex_);
+    return recording_options_;
 }
 
 void KinectCapture::Fail(const std::string& message)
@@ -194,15 +202,14 @@ namespace
         }
     }
 
-    CameraIntrinsics ExtractDepthIntrinsics(const k4a::calibration& calibration)
+    CameraIntrinsics ExtractCameraIntrinsics(const k4a_calibration_camera_t& cam)
     {
-        const k4a_calibration_camera_t& depth_cam = calibration.depth_camera_calibration;
-        const auto& param = depth_cam.intrinsics.parameters.param;
+        const auto& param = cam.intrinsics.parameters.param;
 
         CameraIntrinsics intrinsics{};
-        intrinsics.width = depth_cam.resolution_width;
-        intrinsics.height = depth_cam.resolution_height;
-        intrinsics.model = (depth_cam.intrinsics.type == K4A_CALIBRATION_LENS_DISTORTION_MODEL_RATIONAL_6KT)
+        intrinsics.width = cam.resolution_width;
+        intrinsics.height = cam.resolution_height;
+        intrinsics.model = (cam.intrinsics.type == K4A_CALIBRATION_LENS_DISTORTION_MODEL_RATIONAL_6KT)
             ? CameraDistortionModel::Rational6kt
             : CameraDistortionModel::BrownConrady;
         intrinsics.cx = param.cx;
@@ -221,6 +228,22 @@ namespace
         intrinsics.p1 = param.p1;
         intrinsics.metric_radius = param.metric_radius;
         return intrinsics;
+    }
+
+    CameraExtrinsics ExtractDepthToColorExtrinsics(const k4a::calibration& calibration)
+    {
+        const k4a_calibration_extrinsics_t& ext =
+            calibration.extrinsics[K4A_CALIBRATION_TYPE_DEPTH][K4A_CALIBRATION_TYPE_COLOR];
+        CameraExtrinsics result{};
+        for (size_t i = 0; i < 9; ++i)
+        {
+            result.rotation[i] = ext.rotation[i];
+        }
+        for (size_t i = 0; i < 3; ++i)
+        {
+            result.translation_meters[i] = ext.translation[i] * METERS_PER_MILLIMETER;
+        }
+        return result;
     }
 
     // Converts the aligned depth and color images, skipping pixels without depth or color.
@@ -268,11 +291,21 @@ void KinectCapture::Stream(KinectDepthMode mode)
     device.start_cameras(&config);
 
     const k4a::calibration calibration = device.get_calibration(config.depth_mode, config.color_resolution);
-    const CameraIntrinsics depth_intrinsics = ExtractDepthIntrinsics(calibration);
+    const CameraIntrinsics raw_depth_intrinsics = ExtractCameraIntrinsics(calibration.depth_camera_calibration);
+    const CameraIntrinsics raw_color_intrinsics = ExtractCameraIntrinsics(calibration.color_camera_calibration);
+    const CameraIntrinsics pinhole_depth_intrinsics = RgbdCameraModel::MakeUndistortedIntrinsics(raw_depth_intrinsics);
+    const CameraIntrinsics pinhole_color_intrinsics = RgbdCameraModel::MakeUndistortedIntrinsics(raw_color_intrinsics);
+    const CameraExtrinsics depth_to_color_extrinsics = ExtractDepthToColorExtrinsics(calibration);
     const int target_fps = (mode == KinectDepthMode::WideUnbinned) ? 15 : 30;
     k4a::transformation transformation(calibration);
 
     RgbdVideoRecorder recorder;
+    KinectRecordingOptions active_rec_options{ true, false };
+    RgbdFrameMetadata active_rec_metadata{};
+    std::vector<glm::vec2> depth_undistort_map;
+    std::vector<glm::vec2> color_undistort_map;
+    std::vector<uint8_t> undistorted_bgra;
+    std::vector<uint16_t> undistorted_depth;
     auto close_recorder = [&](const std::string& reason_error)
     {
         if (recorder.IsOpen())
@@ -369,6 +402,7 @@ void KinectCapture::Stream(KinectDepthMode mode)
             bool should_start_rec = false;
             bool should_stop_rec = false;
             std::string start_path;
+            KinectRecordingOptions start_options{ true, false };
             {
                 std::lock_guard<std::mutex> lock(recording_mutex_);
                 if (recording_stop_requested_)
@@ -381,6 +415,7 @@ void KinectCapture::Stream(KinectDepthMode mode)
                     recording_start_requested_ = false;
                     should_start_rec = true;
                     start_path = recording_path_;
+                    start_options = recording_options_;
                 }
             }
 
@@ -390,11 +425,53 @@ void KinectCapture::Stream(KinectDepthMode mode)
             }
             else if (should_start_rec)
             {
+                active_rec_options = start_options;
+
                 RgbdRecorderConfig rec_config{};
                 rec_config.output_path = start_path;
-                rec_config.width = depth_image.get_width_pixels();
-                rec_config.height = depth_image.get_height_pixels();
+                rec_config.depth_width = depth_image.get_width_pixels();
+                rec_config.depth_height = depth_image.get_height_pixels();
+                if (active_rec_options.align_to_depth)
+                {
+                    rec_config.rgb_width = aligned_color.get_width_pixels();
+                    rec_config.rgb_height = aligned_color.get_height_pixels();
+                }
+                else
+                {
+                    rec_config.rgb_width = color_image.get_width_pixels();
+                    rec_config.rgb_height = color_image.get_height_pixels();
+                }
                 rec_config.fps = target_fps;
+
+                active_rec_metadata.aligned = active_rec_options.align_to_depth;
+                active_rec_metadata.undistorted = active_rec_options.undistort;
+                active_rec_metadata.depth_intrinsics = active_rec_options.undistort
+                    ? pinhole_depth_intrinsics
+                    : raw_depth_intrinsics;
+                if (active_rec_options.align_to_depth)
+                {
+                    active_rec_metadata.color_intrinsics = active_rec_metadata.depth_intrinsics;
+                    active_rec_metadata.depth_to_color = RgbdCameraModel::MakeIdentityExtrinsics();
+                }
+                else
+                {
+                    active_rec_metadata.color_intrinsics = active_rec_options.undistort
+                        ? pinhole_color_intrinsics
+                        : raw_color_intrinsics;
+                    active_rec_metadata.depth_to_color = depth_to_color_extrinsics;
+                }
+
+                if (active_rec_options.undistort)
+                {
+                    if (depth_undistort_map.empty())
+                    {
+                        depth_undistort_map = RgbdCameraModel::BuildUndistortMap(raw_depth_intrinsics);
+                    }
+                    if (!active_rec_options.align_to_depth && color_undistort_map.empty())
+                    {
+                        color_undistort_map = RgbdCameraModel::BuildUndistortMap(raw_color_intrinsics);
+                    }
+                }
 
                 std::string open_error;
                 if (recorder.Open(rec_config, open_error))
@@ -411,14 +488,55 @@ void KinectCapture::Stream(KinectDepthMode mode)
             if (recorder.IsOpen())
             {
                 const int64_t timestamp_us = depth_image.get_device_timestamp().count();
+                const uint8_t* rgb_ptr = nullptr;
+                int rgb_stride = 0;
+                const uint16_t* depth_ptr = nullptr;
+                int depth_stride = 0;
+
+                const k4a::image& rgb_src = active_rec_options.align_to_depth ? aligned_color : color_image;
+                if (active_rec_options.undistort)
+                {
+                    const int depth_w = depth_image.get_width_pixels();
+                    const int depth_h = depth_image.get_height_pixels();
+                    RgbdCameraModel::UndistortDepth16(
+                        reinterpret_cast<const uint16_t*>(depth_image.get_buffer()),
+                        depth_image.get_stride_bytes(),
+                        depth_w,
+                        depth_h,
+                        depth_undistort_map,
+                        undistorted_depth);
+                    depth_ptr = undistorted_depth.data();
+                    depth_stride = depth_w * static_cast<int>(sizeof(uint16_t));
+
+                    const int rgb_w = rgb_src.get_width_pixels();
+                    const int rgb_h = rgb_src.get_height_pixels();
+                    const auto& rgb_map = active_rec_options.align_to_depth ? depth_undistort_map : color_undistort_map;
+                    RgbdCameraModel::UndistortBgra32(
+                        rgb_src.get_buffer(),
+                        rgb_src.get_stride_bytes(),
+                        rgb_w,
+                        rgb_h,
+                        rgb_map,
+                        undistorted_bgra);
+                    rgb_ptr = undistorted_bgra.data();
+                    rgb_stride = rgb_w * 4;
+                }
+                else
+                {
+                    rgb_ptr = rgb_src.get_buffer();
+                    rgb_stride = rgb_src.get_stride_bytes();
+                    depth_ptr = reinterpret_cast<const uint16_t*>(depth_image.get_buffer());
+                    depth_stride = depth_image.get_stride_bytes();
+                }
+
                 std::string write_error;
                 if (recorder.WriteFrame(
-                    aligned_color.get_buffer(),
-                    aligned_color.get_stride_bytes(),
-                    reinterpret_cast<const uint16_t*>(depth_image.get_buffer()),
-                    depth_image.get_stride_bytes(),
+                    rgb_ptr,
+                    rgb_stride,
+                    depth_ptr,
+                    depth_stride,
                     timestamp_us,
-                    depth_intrinsics,
+                    active_rec_metadata,
                     write_error))
                 {
                     recorded_frame_count_ = recorder.GetRecordedFrameCount();

@@ -13,8 +13,9 @@ struct SwsContext;
 
 namespace tri
 {
-    // Writes aligned RGB (8-bit 3-channel H.264), Depth (16-bit 1-channel lossless FFV1),
-    // and per-frame camera intrinsics (JSON subtitle track) into a Matroska (.mkv) container.
+    // Writes RGB (8-bit 3-channel H.264), Depth (16-bit 1-channel lossless FFV1),
+    // and per-frame camera intrinsics/extrinsics (JSON subtitle track) into a Matroska (.mkv) container.
+    // Supports both aligned/unaligned and distorted/undistorted depth frames.
     class RgbdVideoRecorder
     {
     public:
@@ -31,7 +32,7 @@ namespace tri
             const uint16_t* depth_data,
             int depth_stride_bytes,
             int64_t timestamp_us,
-            const CameraIntrinsics& intrinsics,
+            const RgbdFrameMetadata& metadata,
             std::string& out_error);
         bool Close(std::string& out_error);
 
@@ -50,7 +51,7 @@ namespace tri
         bool WriteMetadataPacket(
             int64_t pts_us,
             int64_t device_timestamp_us,
-            const CameraIntrinsics& intrinsics,
+            const RgbdFrameMetadata& metadata,
             std::string& out_error);
         void Cleanup();
 
@@ -65,8 +66,10 @@ namespace tri
         AVFrame* depth_frame_{ nullptr };
         AVPacket* packet_{ nullptr };
 
-        int width_{ 0 };
-        int height_{ 0 };
+        int rgb_width_{ 0 };
+        int rgb_height_{ 0 };
+        int depth_width_{ 0 };
+        int depth_height_{ 0 };
         int fps_{ 30 };
         bool is_open_{ false };
         bool header_written_{ false };

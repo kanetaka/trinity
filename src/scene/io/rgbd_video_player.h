@@ -28,14 +28,14 @@ namespace tri
         std::vector<uint16_t> depth16;
     };
 
-    struct DecodedIntrinsicsFrame
+    struct DecodedMetadataFrame
     {
         double pts_sec;
         int64_t timestamp_us;
         size_t frame_index;
         bool has_frame_index;
         double depth_unit_meters;
-        CameraIntrinsics intrinsics;
+        RgbdFrameMetadata metadata;
     };
 
     struct SyncedRgbdFrame
@@ -43,13 +43,14 @@ namespace tri
         double pts_sec;
         double depth_unit_meters;
         size_t frame_index;
-        CameraIntrinsics intrinsics;
+        RgbdFrameMetadata metadata;
         std::vector<uint8_t> rgb24;
         std::vector<uint16_t> depth16;
     };
 
     // Plays back Matroska (.mkv) RGB-D videos written by RgbdVideoRecorder and
     // unprojects each frame into colored 3D points in the engine coordinate system.
+    // Supports aligned/unaligned and distorted/undistorted depth frames automatically.
     class RgbdVideoPlayer
     {
     public:
@@ -79,10 +80,14 @@ namespace tri
         double GetDurationSec() const { return duration_sec_; }
         size_t GetCurrentFrameIndex() const { return current_frame_index_; }
         size_t GetPointCount() const { return point_count_; }
-        int GetWidth() const { return width_; }
-        int GetHeight() const { return height_; }
+        int GetRgbWidth() const { return rgb_width_; }
+        int GetRgbHeight() const { return rgb_height_; }
+        int GetDepthWidth() const { return depth_width_; }
+        int GetDepthHeight() const { return depth_height_; }
+        bool IsAligned() const { return current_aligned_; }
+        bool IsUndistorted() const { return current_undistorted_; }
         float GetFps() const { return fps_; }
-        size_t GetMaxPoints() const { return static_cast<size_t>(width_) * static_cast<size_t>(height_); }
+        size_t GetMaxPoints() const { return static_cast<size_t>(depth_width_) * static_cast<size_t>(depth_height_); }
         const std::string& GetFilePath() const { return file_path_; }
 
     private:
@@ -113,8 +118,12 @@ namespace tri
         int sws_src_height_{ 0 };
 
         std::string file_path_;
-        int width_{ 0 };
-        int height_{ 0 };
+        int rgb_width_{ 0 };
+        int rgb_height_{ 0 };
+        int depth_width_{ 0 };
+        int depth_height_{ 0 };
+        bool current_aligned_{ true };
+        bool current_undistorted_{ false };
         float fps_{ 30.0f };
         double duration_sec_{ 0.0 };
         double current_time_sec_{ 0.0 };
@@ -131,9 +140,9 @@ namespace tri
 
         std::deque<DecodedRgbFrame> rgb_queue_;
         std::deque<DecodedDepthFrame> depth_queue_;
-        std::deque<DecodedIntrinsicsFrame> metadata_queue_;
+        std::deque<DecodedMetadataFrame> metadata_queue_;
         bool has_last_metadata_{ false };
-        DecodedIntrinsicsFrame last_metadata_{};
+        DecodedMetadataFrame last_metadata_{};
         bool has_next_frame_{ false };
         SyncedRgbdFrame next_frame_{};
 

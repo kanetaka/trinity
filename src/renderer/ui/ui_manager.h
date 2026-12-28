@@ -14,6 +14,7 @@ namespace tri
     class KinectCapture;
     class RgbdVideoPlayer;
     enum class KinectDepthMode;
+    struct KinectRecordingOptions;
 
     class UiManager
     {
@@ -69,7 +70,7 @@ namespace tri
             on_stop_kinect_ = callback;
         }
 
-        void SetOnStartKinectRecordingCallback(std::function<void(const std::string&)> callback)
+        void SetOnStartKinectRecordingCallback(std::function<void(const std::string&, const KinectRecordingOptions&)> callback)
         {
             on_start_kinect_recording_ = callback;
         }
@@ -115,6 +116,7 @@ namespace tri
         }
 
         void SetFps(float fps) { fps_ = fps; }
+        bool ShouldClearStreamWhenNoData() const { return clear_stream_when_no_data_; }
 
     private:
         void ShowMenu();
@@ -139,10 +141,12 @@ namespace tri
         int colmap_quality_index_{ 1 };
         std::function<void(KinectDepthMode)> on_start_kinect_;
         std::function<void()> on_stop_kinect_;
-        std::function<void(const std::string&)> on_start_kinect_recording_;
+        std::function<void(const std::string&, const KinectRecordingOptions&)> on_start_kinect_recording_;
         std::function<void()> on_stop_kinect_recording_;
         KinectCapture* kinect_capture_{ nullptr };
         KinectDepthMode kinect_depth_mode_;
+        bool kinect_rec_align_to_depth_{ true };
+        bool kinect_rec_undistort_{ false };
         bool show_kinect_window_{ false };
         RgbdVideoPlayer* rgbd_player_{ nullptr };
         std::function<void(const std::string&)> on_open_rgbd_video_;
@@ -155,6 +159,7 @@ namespace tri
         bool show_fps_{ true };
         bool show_point_cloud_settings_{ true };
         bool show_output_window_{ true };
+        bool clear_stream_when_no_data_{ true };
         bool output_auto_scroll_{ true };
         bool output_show_info_{ true };
         bool output_show_warn_{ true };

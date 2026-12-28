@@ -22,6 +22,7 @@ namespace tri
     class RgbdVideoPlayer;
     class PointCloudComponent;
     enum class KinectDepthMode;
+    struct KinectRecordingOptions;
 
     class Application : public IApplication
     {
@@ -45,7 +46,7 @@ namespace tri
         void StartColmapReconstruction(const std::string& input_dir, int quality_index);
         void StartKinect(KinectDepthMode mode);
         void StopKinect();
-        void StartKinectRecording(const std::string& output_path);
+        void StartKinectRecording(const std::string& output_path, const KinectRecordingOptions& options);
         void StopKinectRecording();
 
         Object& GetRootObject() { return scene_->GetRoot(); }
@@ -69,7 +70,7 @@ namespace tri
 
     private:
         void ClearScene();
-        void UpdateKinect();
+        void UpdateKinect(float delta_time);
         void UpdateRgbdVideo(float delta_time);
 
         std::string ply_file_;
@@ -85,6 +86,8 @@ namespace tri
         std::unique_ptr<tri::KinectCapture> kinect_capture_;
         std::vector<PointCloudVertex> kinect_points_;
         tri::PointCloudComponent* kinect_component_{ nullptr }; // Owned by the scene
+        float kinect_idle_time_{ 0.0f };
+        bool kinect_has_points_{ false };
 
         std::unique_ptr<tri::RgbdVideoPlayer> rgbd_player_;
         std::vector<PointCloudVertex> rgbd_points_;

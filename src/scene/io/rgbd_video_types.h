@@ -1,10 +1,12 @@
 #pragma once
+#include <array>
 #include <string>
 
 namespace tri
 {
     enum class CameraDistortionModel
     {
+        Pinhole,
         BrownConrady,
         Rational6kt
     };
@@ -32,11 +34,36 @@ namespace tri
         float metric_radius;
     };
 
+    // Rigid transform from depth camera coordinates to color camera coordinates:
+    // p_color = rotation * p_depth + translation_meters (rotation is 3x3 row-major).
+    struct CameraExtrinsics
+    {
+        std::array<float, 9> rotation;
+        std::array<float, 3> translation_meters;
+    };
+
+    struct RgbdFrameMetadata
+    {
+        bool aligned;
+        bool undistorted;
+        CameraIntrinsics depth_intrinsics;
+        CameraIntrinsics color_intrinsics;
+        CameraExtrinsics depth_to_color;
+    };
+
     struct RgbdRecorderConfig
     {
         std::string output_path;
-        int width;
-        int height;
+        int rgb_width;
+        int rgb_height;
+        int depth_width;
+        int depth_height;
         int fps;
+    };
+
+    struct KinectRecordingOptions
+    {
+        bool align_to_depth;
+        bool undistort;
     };
 } // namespace tri

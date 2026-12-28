@@ -260,6 +260,8 @@ namespace tri
                 ImGui::MenuItem("Azure Kinect Status", nullptr, &show_kinect_window_);
                 ImGui::MenuItem("RGB-D Playback", nullptr, &show_rgbd_playback_window_);
                 ImGui::MenuItem("Output Window", nullptr, &show_output_window_);
+                ImGui::Separator();
+                ImGui::MenuItem("Clear Stream When No Data", nullptr, &clear_stream_when_no_data_);
                 ImGui::EndMenu();
             }
             ImGui::EndMainMenuBar();
@@ -364,7 +366,12 @@ namespace tri
                 ImGui::Separator();
                 if (is_recording)
                 {
+                    const KinectRecordingOptions rec_opt = kinect_capture_->GetRecordingOptions();
                     ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "Recording: %zu frames", kinect_capture_->GetRecordedFrameCount());
+                    ImGui::TextDisabled(
+                        "Mode: %s, %s",
+                        rec_opt.align_to_depth ? "Aligned" : "Raw",
+                        rec_opt.undistort ? "Undistorted (Pinhole)" : "Distorted");
                     const std::string rec_path = kinect_capture_->GetRecordingPath();
                     if (!rec_path.empty())
                     {
@@ -379,9 +386,18 @@ namespace tri
                 }
                 else if (is_streaming)
                 {
+                    ImGui::Checkbox("Align RGB to Depth", &kinect_rec_align_to_depth_);
+                    ImGui::Checkbox("Undistort (Pinhole)", &kinect_rec_undistort_);
                     if (ImGui::Button("Record MKV..."))
                     {
-                        SaveMkvFileDialog(on_start_kinect_recording_);
+                        const KinectRecordingOptions options{ kinect_rec_align_to_depth_, kinect_rec_undistort_ };
+                        SaveMkvFileDialog([this, options](const std::string& path)
+                        {
+                            if (on_start_kinect_recording_)
+                            {
+                                on_start_kinect_recording_(path, options);
+                            }
+                        });
                     }
                 }
 
@@ -418,13 +434,36 @@ namespace tri
                 const size_t sep = path.find_last_of("/\\");
                 const std::string filename = (sep == std::string::npos) ? path : path.substr(sep + 1);
                 ImGui::Text("%s", filename.c_str());
+                const int rgb_w = rgbd_player_->GetRgbWidth();
+                const int rgb_h = rgbd_player_->GetRgbHeight();
+                const int depth_w = rgbd_player_->GetDepthWidth();
+                const int depth_h = rgbd_player_->GetDepthHeight();
+                if (rgb_w == depth_w && rgb_h == depth_h)
+                {
+                    ImGui::TextDisabled(
+                        "%dx%d  %.1f FPS  |  Frame: %zu  |  Points: %zu",
+                        depth_w,
+                        depth_h,
+                        rgbd_player_->GetFps(),
+                        rgbd_player_->GetCurrentFrameIndex(),
+                        rgbd_player_->GetPointCount());
+                }
+                else
+                {
+                    ImGui::TextDisabled(
+                        "RGB %dx%d / Depth %dx%d  %.1f FPS  |  Frame: %zu  |  Points: %zu",
+                        rgb_w,
+                        rgb_h,
+                        depth_w,
+                        depth_h,
+                        rgbd_player_->GetFps(),
+                        rgbd_player_->GetCurrentFrameIndex(),
+                        rgbd_player_->GetPointCount());
+                }
                 ImGui::TextDisabled(
-                    "%dx%d  %.1f FPS  |  Frame: %zu  |  Points: %zu",
-                    rgbd_player_->GetWidth(),
-                    rgbd_player_->GetHeight(),
-                    rgbd_player_->GetFps(),
-                    rgbd_player_->GetCurrentFrameIndex(),
-                    rgbd_player_->GetPointCount());
+                    "Mode: %s, %s",
+                    rgbd_player_->IsAligned() ? "Aligned" : "Raw",
+                    rgbd_player_->IsUndistorted() ? "Undistorted (Pinhole)" : "Distorted");
 
                 const double duration = rgbd_player_->GetDurationSec();
                 float current_time = static_cast<float>(rgbd_player_->GetCurrentTimeSec());

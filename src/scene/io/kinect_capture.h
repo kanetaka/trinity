@@ -6,6 +6,7 @@
 #include <thread>
 #include <vector>
 #include "scene/io/point_cloud_types.h"
+#include "scene/io/rgbd_video_types.h"
 
 namespace tri
 {
@@ -58,7 +59,7 @@ namespace tri
         // Moves the latest frame into out_points. Returns false if there is no new frame.
         bool ConsumeFrame(std::vector<PointCloudVertex>& out_points);
 
-        bool StartRecording(const std::string& output_path);
+        bool StartRecording(const std::string& output_path, const KinectRecordingOptions& options);
         void StopRecording();
 
         bool IsRunning() const { return is_running_; }
@@ -71,6 +72,7 @@ namespace tri
         std::string GetErrorMessage() const;
         std::string GetRecordingPath() const;
         std::string GetRecordingError() const;
+        KinectRecordingOptions GetRecordingOptions() const;
 
     private:
         void RunWorker(KinectDepthMode mode);
@@ -95,6 +97,7 @@ namespace tri
         mutable std::mutex recording_mutex_;
         bool recording_start_requested_{ false };
         bool recording_stop_requested_{ false };
+        KinectRecordingOptions recording_options_{ true, false };
         std::string recording_path_;
         std::string recording_error_;
     };
