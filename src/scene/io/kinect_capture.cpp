@@ -1,9 +1,11 @@
 #include "scene/io/kinect_capture.h"
+#include "scene/io/rgbd_video_recorder.h"
 #include "core/logger.h"
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <stdexcept>
 #include <utility>
 
@@ -59,9 +61,18 @@ bool KinectCapture::Start(KinectDepthMode mode)
         has_new_frame_ = false;
         error_message_.clear();
     }
+    {
+        std::lock_guard<std::mutex> lock(recording_mutex_);
+        recording_start_requested_ = false;
+        recording_stop_requested_ = false;
+        recording_path_.clear();
+        recording_error_.clear();
+    }
     depth_mode_ = mode;
     fps_ = 0.0f;
     point_count_ = 0;
+    is_recording_ = false;
+    recorded_frame_count_ = 0;
     stop_requested_ = false;
     status_ = KinectStatus::Starting;
     is_running_ = true;
@@ -87,10 +98,55 @@ bool KinectCapture::ConsumeFrame(std::vector<PointCloudVertex>& out_points)
     return true;
 }
 
+bool KinectCapture::StartRecording(const std::string& output_path)
+{
+    if (!is_running_ || status_ != KinectStatus::Streaming || output_path.empty())
+    {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(recording_mutex_);
+    if (is_recording_ || recording_start_requested_)
+    {
+        return false;
+    }
+
+    recording_path_ = output_path;
+    recording_error_.clear();
+    recording_start_requested_ = true;
+    recording_stop_requested_ = false;
+    recorded_frame_count_ = 0;
+    is_recording_ = true;
+    return true;
+}
+
+void KinectCapture::StopRecording()
+{
+    std::lock_guard<std::mutex> lock(recording_mutex_);
+    if (!is_recording_ && !recording_start_requested_)
+    {
+        return;
+    }
+    recording_start_requested_ = false;
+    recording_stop_requested_ = true;
+}
+
 std::string KinectCapture::GetErrorMessage() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return error_message_;
+}
+
+std::string KinectCapture::GetRecordingPath() const
+{
+    std::lock_guard<std::mutex> lock(recording_mutex_);
+    return recording_path_;
+}
+
+std::string KinectCapture::GetRecordingError() const
+{
+    std::lock_guard<std::mutex> lock(recording_mutex_);
+    return recording_error_;
 }
 
 void KinectCapture::Fail(const std::string& message)
@@ -138,6 +194,32 @@ namespace
         }
     }
 
+    CameraIntrinsics ExtractDepthIntrinsics(const k4a::calibration& calibration)
+    {
+        const k4a_calibration_camera_t& depth_cam = calibration.depth_camera_calibration;
+        const auto& param = depth_cam.intrinsics.parameters.param;
+
+        CameraIntrinsics intrinsics{};
+        intrinsics.width = depth_cam.resolution_width;
+        intrinsics.height = depth_cam.resolution_height;
+        intrinsics.cx = param.cx;
+        intrinsics.cy = param.cy;
+        intrinsics.fx = param.fx;
+        intrinsics.fy = param.fy;
+        intrinsics.k1 = param.k1;
+        intrinsics.k2 = param.k2;
+        intrinsics.k3 = param.k3;
+        intrinsics.k4 = param.k4;
+        intrinsics.k5 = param.k5;
+        intrinsics.k6 = param.k6;
+        intrinsics.codx = param.codx;
+        intrinsics.cody = param.cody;
+        intrinsics.p2 = param.p2;
+        intrinsics.p1 = param.p1;
+        intrinsics.metric_radius = param.metric_radius;
+        return intrinsics;
+    }
+
     // Converts the aligned depth and color images, skipping pixels without depth or color.
     void ConvertPoints(const k4a::image& xyz_image, const k4a::image& color_image, std::vector<PointCloudVertex>& out_points)
     {
@@ -182,7 +264,60 @@ void KinectCapture::Stream(KinectDepthMode mode)
     config.synchronized_images_only = true;
     device.start_cameras(&config);
 
-    k4a::transformation transformation(device.get_calibration(config.depth_mode, config.color_resolution));
+    const k4a::calibration calibration = device.get_calibration(config.depth_mode, config.color_resolution);
+    const CameraIntrinsics depth_intrinsics = ExtractDepthIntrinsics(calibration);
+    const int target_fps = (mode == KinectDepthMode::WideUnbinned) ? 15 : 30;
+    k4a::transformation transformation(calibration);
+
+    RgbdVideoRecorder recorder;
+    auto close_recorder = [&](const std::string& reason_error)
+    {
+        if (recorder.IsOpen())
+        {
+            std::string close_error;
+            const size_t total_frames = recorder.GetRecordedFrameCount();
+            const bool closed_ok = recorder.Close(close_error);
+            if (!closed_ok)
+            {
+                TRI_LOG_ERROR("Kinect", "Failed to finalize recording: " + close_error);
+            }
+            else
+            {
+                TRI_LOG_INFO("Kinect", "Recording stopped (" + std::to_string(total_frames) + " frames).");
+            }
+            if (!reason_error.empty() || !closed_ok)
+            {
+                std::lock_guard<std::mutex> lock(recording_mutex_);
+                recording_error_ = !reason_error.empty() ? reason_error : close_error;
+            }
+        }
+        else if (!reason_error.empty())
+        {
+            std::lock_guard<std::mutex> lock(recording_mutex_);
+            recording_error_ = reason_error;
+        }
+        is_recording_ = false;
+    };
+
+    class RecorderGuard
+    {
+    public:
+        explicit RecorderGuard(std::function<void()> on_exit)
+            : on_exit_(std::move(on_exit))
+        {
+        }
+        ~RecorderGuard()
+        {
+            if (on_exit_)
+            {
+                on_exit_();
+            }
+        }
+
+    private:
+        std::function<void()> on_exit_;
+    };
+    RecorderGuard recorder_guard([&]() { close_recorder(""); });
 
     using Clock = std::chrono::steady_clock;
     std::vector<PointCloudVertex> points;
@@ -195,6 +330,20 @@ void KinectCapture::Stream(KinectDepthMode mode)
         k4a::capture capture;
         if (!device.get_capture(&capture, CAPTURE_TIMEOUT))
         {
+            bool should_stop_rec = false;
+            {
+                std::lock_guard<std::mutex> lock(recording_mutex_);
+                if (recording_stop_requested_)
+                {
+                    recording_stop_requested_ = false;
+                    should_stop_rec = true;
+                }
+            }
+            if (should_stop_rec)
+            {
+                close_recorder("");
+            }
+
             if (Clock::now() - last_frame_time > NO_FRAME_TIMEOUT)
             {
                 throw std::runtime_error("No frames were received from the Azure Kinect.");
@@ -212,6 +361,72 @@ void KinectCapture::Stream(KinectDepthMode mode)
         const k4a::image aligned_color = transformation.color_image_to_depth_camera(depth_image, color_image);
         const k4a::image xyz_image = transformation.depth_image_to_point_cloud(depth_image, K4A_CALIBRATION_TYPE_DEPTH);
         ConvertPoints(xyz_image, aligned_color, points);
+
+        {
+            bool should_start_rec = false;
+            bool should_stop_rec = false;
+            std::string start_path;
+            {
+                std::lock_guard<std::mutex> lock(recording_mutex_);
+                if (recording_stop_requested_)
+                {
+                    recording_stop_requested_ = false;
+                    should_stop_rec = true;
+                }
+                else if (recording_start_requested_)
+                {
+                    recording_start_requested_ = false;
+                    should_start_rec = true;
+                    start_path = recording_path_;
+                }
+            }
+
+            if (should_stop_rec)
+            {
+                close_recorder("");
+            }
+            else if (should_start_rec)
+            {
+                RgbdRecorderConfig rec_config{};
+                rec_config.output_path = start_path;
+                rec_config.width = depth_image.get_width_pixels();
+                rec_config.height = depth_image.get_height_pixels();
+                rec_config.fps = target_fps;
+
+                std::string open_error;
+                if (recorder.Open(rec_config, open_error))
+                {
+                    TRI_LOG_INFO("Kinect", "Recording started: " + start_path);
+                }
+                else
+                {
+                    TRI_LOG_ERROR("Kinect", "Failed to start recording: " + open_error);
+                    close_recorder(open_error);
+                }
+            }
+
+            if (recorder.IsOpen())
+            {
+                const int64_t timestamp_us = depth_image.get_device_timestamp().count();
+                std::string write_error;
+                if (recorder.WriteFrame(
+                    aligned_color.get_buffer(),
+                    aligned_color.get_stride_bytes(),
+                    reinterpret_cast<const uint16_t*>(depth_image.get_buffer()),
+                    depth_image.get_stride_bytes(),
+                    timestamp_us,
+                    depth_intrinsics,
+                    write_error))
+                {
+                    recorded_frame_count_ = recorder.GetRecordedFrameCount();
+                }
+                else
+                {
+                    TRI_LOG_ERROR("Kinect", "Recording write failed: " + write_error);
+                    close_recorder(write_error);
+                }
+            }
+        }
 
         point_count_ = points.size();
         {

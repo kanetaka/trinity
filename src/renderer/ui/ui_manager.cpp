@@ -6,6 +6,7 @@
 #include "scene/io/colmap_reconstructor.h"
 #include "scene/io/kinect_capture.h"
 #include <algorithm>
+#include <chrono>
 #include <ctime>
 
 #include <SDL3/SDL.h>
@@ -347,6 +348,41 @@ namespace tri
             {
                 StartKinect();
             }
+
+            const bool is_streaming = (kinect_capture_->GetStatus() == KinectStatus::Streaming);
+            const bool is_recording = kinect_capture_->IsRecording();
+            const std::string rec_error = kinect_capture_->GetRecordingError();
+            if (is_streaming || is_recording || !rec_error.empty())
+            {
+                ImGui::Separator();
+                if (is_recording)
+                {
+                    ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "Recording: %zu frames", kinect_capture_->GetRecordedFrameCount());
+                    const std::string rec_path = kinect_capture_->GetRecordingPath();
+                    if (!rec_path.empty())
+                    {
+                        const size_t sep = rec_path.find_last_of("/\\");
+                        const std::string filename = (sep == std::string::npos) ? rec_path : rec_path.substr(sep + 1);
+                        ImGui::TextDisabled("%s", filename.c_str());
+                    }
+                    if (ImGui::Button("Stop Recording") && on_stop_kinect_recording_)
+                    {
+                        on_stop_kinect_recording_();
+                    }
+                }
+                else if (is_streaming)
+                {
+                    if (ImGui::Button("Record MKV..."))
+                    {
+                        SaveMkvFileDialog(on_start_kinect_recording_);
+                    }
+                }
+
+                if (!rec_error.empty())
+                {
+                    ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "Record Error: %s", rec_error.c_str());
+                }
+            }
         }
         ImGui::End();
     }
@@ -635,6 +671,45 @@ namespace tri
         }
 #else
         // TODO: Other Platforms file dialog
+#endif
+    }
+
+    void UiManager::SaveMkvFileDialog(const std::function<void(const std::string&)>& callback)
+    {
+#if defined(_WIN32)
+        auto now = std::chrono::system_clock::now();
+        std::time_t now_time = std::chrono::system_clock::to_time_t(now);
+        std::tm tm_buf{};
+        localtime_s(&tm_buf, &now_time);
+
+        wchar_t default_file[MAX_PATH] = { 0 };
+        wcsftime(default_file, MAX_PATH, L"kinect_%Y%m%d_%H%M%S.mkv", &tm_buf);
+
+        OPENFILENAMEW ofn = { 0 };
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = nullptr;
+        ofn.lpstrFile = default_file;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrFilter = L"Matroska Video (*.mkv)\0*.mkv\0All Files (*.*)\0*.*\0";
+        ofn.nFilterIndex = 1;
+        ofn.lpstrDefExt = L"mkv";
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+        if (GetSaveFileNameW(&ofn) == TRUE)
+        {
+            int utf8_size = WideCharToMultiByte(CP_UTF8, 0, ofn.lpstrFile, -1, nullptr, 0, nullptr, nullptr);
+            if (utf8_size > 1)
+            {
+                std::string save_path(static_cast<size_t>(utf8_size - 1), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, ofn.lpstrFile, -1, save_path.data(), utf8_size, nullptr, nullptr);
+                if (callback)
+                {
+                    callback(save_path);
+                }
+            }
+        }
+#else
+        // TODO: Other Platforms save file dialog
 #endif
     }
 }

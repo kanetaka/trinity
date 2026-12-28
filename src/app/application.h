@@ -40,6 +40,8 @@ namespace tri
         void StartColmapReconstruction(const std::string& input_dir, int quality_index);
         void StartKinect(KinectDepthMode mode);
         void StopKinect();
+        void StartKinectRecording(const std::string& output_path);
+        void StopKinectRecording();
 
         Object& GetRootObject() { return scene_->GetRoot(); }
 

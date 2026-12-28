@@ -11,6 +11,16 @@
             "default-features": false
         },
         {
+            "name": "ffmpeg",
+            "default-features": false,
+            "features": [
+                "avcodec",
+                "avformat",
+                "swscale",
+                "openh264"
+            ]
+        },
+        {
             "name": "sdl3",
             "features": [
                 "vulkan"

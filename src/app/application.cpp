@@ -73,6 +73,16 @@ void Application::StopKinect()
     kinect_capture_->RequestStop();
 }
 
+void Application::StartKinectRecording(const std::string& output_path)
+{
+    kinect_capture_->StartRecording(output_path);
+}
+
+void Application::StopKinectRecording()
+{
+    kinect_capture_->StopRecording();
+}
+
 void Application::UpdateKinect()
 {
     if (!kinect_capture_->ConsumeFrame(kinect_points_))
@@ -355,6 +365,14 @@ int Application::Run(const std::string& json_args)
         app.GetUiManager().SetOnStopKinectCallback([&app]()
         {
             app.StopKinect();
+        });
+        app.GetUiManager().SetOnStartKinectRecordingCallback([&app](const std::string& path)
+        {
+            app.StartKinectRecording(path);
+        });
+        app.GetUiManager().SetOnStopKinectRecordingCallback([&app]()
+        {
+            app.StopKinectRecording();
         });
         if (start_kinect)
         {

@@ -58,12 +58,19 @@ namespace tri
         // Moves the latest frame into out_points. Returns false if there is no new frame.
         bool ConsumeFrame(std::vector<PointCloudVertex>& out_points);
 
+        bool StartRecording(const std::string& output_path);
+        void StopRecording();
+
         bool IsRunning() const { return is_running_; }
+        bool IsRecording() const { return is_recording_; }
         KinectStatus GetStatus() const { return status_; }
         KinectDepthMode GetDepthMode() const { return depth_mode_; }
         float GetFps() const { return fps_; }
         size_t GetPointCount() const { return point_count_; }
+        size_t GetRecordedFrameCount() const { return recorded_frame_count_; }
         std::string GetErrorMessage() const;
+        std::string GetRecordingPath() const;
+        std::string GetRecordingError() const;
 
     private:
         void RunWorker(KinectDepthMode mode);
@@ -77,10 +84,18 @@ namespace tri
         std::atomic<KinectDepthMode> depth_mode_{ KinectDepthMode::NarrowBinned };
         std::atomic<float> fps_{ 0.0f };
         std::atomic<size_t> point_count_{ 0 };
+        std::atomic<bool> is_recording_{ false };
+        std::atomic<size_t> recorded_frame_count_{ 0 };
 
         mutable std::mutex mutex_;
         std::vector<PointCloudVertex> latest_points_;
         bool has_new_frame_{ false };
         std::string error_message_;
+
+        mutable std::mutex recording_mutex_;
+        bool recording_start_requested_{ false };
+        bool recording_stop_requested_{ false };
+        std::string recording_path_;
+        std::string recording_error_;
     };
 } // namespace tri

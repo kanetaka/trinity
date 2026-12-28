@@ -68,6 +68,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(COLMAP CONFIG REQUIRED)
+find_package(FFMPEG REQUIRED)
 
 # Find the Azure Kinect Sensor SDK (optional)
 option(TRI_ENABLE_KINECT "Enable Azure Kinect support if the Sensor SDK is installed" ON)
@@ -154,6 +155,8 @@ add_library(tri_scene STATIC
     src/scene/io/colmap_reconstructor.cpp
     src/scene/io/kinect_capture.h
     src/scene/io/kinect_capture.cpp
+    src/scene/io/rgbd_video_recorder.h
+    src/scene/io/rgbd_video_recorder.cpp
     src/scene/io/shader_loader.h
     src/scene/io/shader_loader.cpp
     src/scene/io/splat_types.h
@@ -161,8 +164,10 @@ add_library(tri_scene STATIC
 )
 
 target_include_directories(tri_scene PUBLIC src)
+target_include_directories(tri_scene PRIVATE ${FFMPEG_INCLUDE_DIRS})
+target_link_directories(tri_scene PUBLIC ${FFMPEG_LIBRARY_DIRS})
 target_link_libraries(tri_scene PUBLIC tri_core tri_geometry tri_graphics Vulkan::Vulkan)
-target_link_libraries(tri_scene PRIVATE colmap::colmap)
+target_link_libraries(tri_scene PRIVATE colmap::colmap nlohmann_json::nlohmann_json ${FFMPEG_LIBRARIES})
 if(TRI_HAS_KINECT)
     target_compile_definitions(tri_scene PRIVATE TRI_HAS_KINECT)
     target_include_directories(tri_scene PRIVATE ${K4A_INCLUDE_DIR})

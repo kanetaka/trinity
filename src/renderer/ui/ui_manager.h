@@ -68,6 +68,16 @@ namespace tri
             on_stop_kinect_ = callback;
         }
 
+        void SetOnStartKinectRecordingCallback(std::function<void(const std::string&)> callback)
+        {
+            on_start_kinect_recording_ = callback;
+        }
+
+        void SetOnStopKinectRecordingCallback(std::function<void()> callback)
+        {
+            on_stop_kinect_recording_ = callback;
+        }
+
         // Starts streaming in the selected depth mode and shows the status window.
         void StartKinect();
 
@@ -87,6 +97,7 @@ namespace tri
         void ShowOutputWindow();
         void OpenFileDialog(const std::function<void(const std::string&)>& callback);
         void OpenFolderDialog(const std::function<void(const std::string&)>& callback);
+        void SaveMkvFileDialog(const std::function<void(const std::string&)>& callback);
 
         std::function<void(const std::string&)> on_file_open_;
         std::function<void(const std::string&)> on_open_point_cloud_;
@@ -98,6 +109,8 @@ namespace tri
         int colmap_quality_index_{ 1 };
         std::function<void(KinectDepthMode)> on_start_kinect_;
         std::function<void()> on_stop_kinect_;
+        std::function<void(const std::string&)> on_start_kinect_recording_;
+        std::function<void()> on_stop_kinect_recording_;
         KinectCapture* kinect_capture_{ nullptr };
         KinectDepthMode kinect_depth_mode_;
         bool show_kinect_window_{ false };

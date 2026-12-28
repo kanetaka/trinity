@@ -2,6 +2,10 @@
 
 現在の仕様は[spec/architecture.md](../spec/architecture.md)を参照。新しい順に記載する。理由が「記録なし」の項目は、コミットや当時の文書から理由を確認できなかったもの。
 
+## 2026-12-29 Azure KinectのRGB-D動画録画機能を追加
+- **変更**: sceneに `RgbdVideoRecorder` を追加し、`KinectCapture` のストリーミング中にDepthカメラへ位置合わせ済みのRGB（H.264）・Depth（16bit可逆FFV1）・フレーム毎のカメラ内部パラメータ（レンズ歪み係数含むJSON字幕トラック）をMatroska（`.mkv`）形式で録画できるようにした。依存ライブラリにFFmpeg（`openh264` 含む）を追加し、既存のAzure Kinectステータスウィンドウに録画操作UIを追加した
+- **理由**: 8bit 3chの非可逆RGB、16bit 1chの可逆Depth、およびフレーム毎のカメラ内部パラメータを1つの汎用動画コンテナに保存するため。ライセンス互換性のためGPLのx264ではなくOpenH264を採用した
+
 ## 2026-12-27 Azure Kinectからの取得を追加
 - **変更**: sceneに `KinectCapture` を追加し、`PointCloudComponent` の点を実行時に差し替えられるようにした。モデルを切り替えるときに、ディスクリプターセットをまとめて解放するようにした
 - **理由**: Azure Kinectの色付き点群をリアルタイムに表示するため。SDKを任意の依存にしたのは、SDKがない環境でもビルドできるようにするため。ディスクリプターセットの解放は、取得の開始を繰り返すとプールの上限に達するため
